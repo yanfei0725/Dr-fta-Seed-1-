@@ -89,7 +89,7 @@ Listing a backend as a target does not imply that the complete training and infe
 
 The 64M designation refers to the intended model class, not a claim that every current prototype checkpoint contains exactly 64 million parameters.
 
-The current prototype contains approximately **44.2 million parameters**. Exact parameter counts and configurations should be reported alongside individual checkpoints.
+The current prototype contains approximately **44.8 million parameters** (44,796,337 parameters in the current baseline configuration). Exact parameter counts and configurations should be reported alongside individual checkpoints.
 
 ## 6. Research and Evaluation
 
@@ -232,7 +232,7 @@ SXPL-4D 是 Drαfta-Seed 1 的底层研究架构。其概念组件包括：
 
 64M 表示预期模型档位，并不意味着所有当前原型权重都已经达到 6400 万参数。
 
-当前原型约有 **4420 万参数**。具体参数量与配置应当随各个 checkpoint 单独披露。
+当前原型约有 **4480 万参数**（当前基准配置为 44,796,337 个参数）。具体参数量与配置应当随各个 checkpoint 单独披露。
 
 ## 6. 研究与评估
 
