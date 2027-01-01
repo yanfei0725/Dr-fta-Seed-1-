@@ -1,0 +1,199 @@
+{
+  "generated_at": "2027-01-01 04:39:25",
+  "code_etl_elapsed_sec": 321.9,
+  "measured_train_tokens_by_cell": {
+    "zh": {
+      "general": 263251620,
+      "books": 31280259,
+      "knowledge_sci": 115664579,
+      "code": 44588997,
+      "math_logic": 13672478,
+      "dialogue": 40875398,
+      "structured": 43866931
+    },
+    "en": {
+      "general": 140276440,
+      "books": 144951379,
+      "knowledge_sci": 96084904,
+      "code": 257587175,
+      "math_logic": 63556086,
+      "dialogue": 42055281,
+      "structured": 31520615
+    },
+    "other": {
+      "general": 16039061,
+      "books": 26400520,
+      "knowledge_sci": 9287642,
+      "code": 20107969,
+      "math_logic": 1010675,
+      "dialogue": 8437284,
+      "structured": 2544311
+    }
+  },
+  "train_total_tokens_packed": 1413059604,
+  "val_total_tokens_packed": 171729464,
+  "language_target_margins": {
+    "zh": 0.55,
+    "en": 0.4,
+    "other": 0.05
+  },
+  "content_target_margins": {
+    "general": 0.3,
+    "books": 0.2,
+    "knowledge_sci": 0.15,
+    "code": 0.1,
+    "math_logic": 0.1,
+    "dialogue": 0.1,
+    "structured": 0.05
+  },
+  "ipfp_exact_3x7": [
+    [
+      0.165,
+      0.11000000000000001,
+      0.0825,
+      0.05500000000000001,
+      0.05500000000000001,
+      0.05500000000000001,
+      0.027500000000000004
+    ],
+    [
+      0.12000000000000001,
+      0.08000000000000002,
+      0.060000000000000005,
+      0.04000000000000001,
+      0.04000000000000001,
+      0.04000000000000001,
+      0.020000000000000004
+    ],
+    [
+      0.015000000000000001,
+      0.010000000000000002,
+      0.007500000000000001,
+      0.005000000000000001,
+      0.005000000000000001,
+      0.005000000000000001,
+      0.0025000000000000005
+    ]
+  ],
+  "ipfp_exact_errors": {
+    "iterations": 1,
+    "max_row_marginal_error": 5.551115123125783e-17,
+    "max_col_marginal_error": 5.551115123125783e-17
+  },
+  "capacity_schedule_3x7": [
+    [
+      0.165,
+      0.11,
+      0.0825,
+      0.055,
+      0.055,
+      0.055,
+      0.0275
+    ],
+    [
+      0.12,
+      0.08,
+      0.06,
+      0.04,
+      0.04,
+      0.04,
+      0.02
+    ],
+    [
+      0.015,
+      0.01,
+      0.0075,
+      0.005,
+      0.005,
+      0.005,
+      0.0025
+    ]
+  ],
+  "realized_lang_marginals": {
+    "zh": 0.55,
+    "en": 0.4,
+    "other": 0.05
+  },
+  "realized_content_marginals": {
+    "general": 0.3,
+    "books": 0.2,
+    "knowledge_sci": 0.15,
+    "code": 0.1,
+    "math_logic": 0.1,
+    "dialogue": 0.1,
+    "structured": 0.05
+  },
+  "implied_epochs_at_target_2B": {
+    "zh": {
+      "general": 1.254,
+      "books": 7.033,
+      "knowledge_sci": 1.427,
+      "code": 2.467,
+      "math_logic": 8.045,
+      "dialogue": 2.691,
+      "structured": 1.254
+    },
+    "en": {
+      "general": 1.711,
+      "books": 1.104,
+      "knowledge_sci": 1.249,
+      "code": 0.311,
+      "math_logic": 1.259,
+      "dialogue": 1.902,
+      "structured": 1.269
+    },
+    "other": {
+      "general": 1.87,
+      "books": 0.758,
+      "knowledge_sci": 1.615,
+      "code": 0.497,
+      "math_logic": 9.894,
+      "dialogue": 1.185,
+      "structured": 1.965
+    }
+  },
+  "implied_epochs_at_p2_100M": {
+    "zh": {
+      "general": 0.0627,
+      "books": 0.3517,
+      "knowledge_sci": 0.0713,
+      "code": 0.1233,
+      "math_logic": 0.4023,
+      "dialogue": 0.1346,
+      "structured": 0.0627
+    },
+    "en": {
+      "general": 0.0855,
+      "books": 0.0552,
+      "knowledge_sci": 0.0624,
+      "code": 0.0155,
+      "math_logic": 0.0629,
+      "dialogue": 0.0951,
+      "structured": 0.0635
+    },
+    "other": {
+      "general": 0.0935,
+      "books": 0.0379,
+      "knowledge_sci": 0.0808,
+      "code": 0.0249,
+      "math_logic": 0.4947,
+      "dialogue": 0.0593,
+      "structured": 0.0983
+    }
+  },
+  "cap_reference": {
+    "schedule_capacity_ref_tokens": 300000000.0,
+    "max_epochs_at_sched_ref": 6.0,
+    "disabled_cells_under_unique_tokens": 500000
+  },
+  "schedule_active_buckets": 60,
+  "validation_non_empty_buckets": 62,
+  "github_distinct_repos_sampled": 415626,
+  "books_total_cataloged": 3244,
+  "books_marked_used_in_etl": 3244,
+  "books_zh_catalog_total": 411,
+  "schedule_train_tsv": "K:\\SXPL4D\\data\\schedule_train.tsv",
+  "schedule_val_tsv": "K:\\SXPL4D\\data\\schedule_val.tsv",
+  "strict_ood_structured_file": "K:\\SXPL4D\\data\\structured_gen\\structured_ood.jsonl",
+  "batch_purity": "Each training batch draws all B sequences exclusively from ONE (lang, content, sigma) physical bucket chosen via deficit accumulator matching capacity_schedule_3x7 expanded over sigma."
+}

@@ -1,0 +1,25 @@
+wrote final_qualitative_notes.json
+RUN compile_final_report_metrics.py rc=0
+WROTE K:\SXPL4D\reports\final_metrics_bundle.json
+WROTE K:\SXPL4D\reports\final_metrics_tables.md
+
+
+RUN gate_abcd_assess.py rc=0
+WROTE gate_assessment.json / .md | Gate summary: {'gate_pass': 25, 'gate_partial': 3, 'gate_not_met': 5, 'gate_missing_data': 0, 'gate_other': 0, 's11_pass': 0, 's11_partial': 0, 's11_not_met': 8, 's11_untested': 2, 's11_missing_data': 0, 's11_other': 0}
+
+
+RUN build_final_report.py rc=0
+WROTE K:\SXPL4D\reports\FINAL_REPORT.md chars = 80617
+SELF_CHECK: {"generated_at": "2027-01-01 11:14:10", "final_flag": true, "chars": 80617, "verdict_missing_gate": 0, "verdict_missing_s11": 0, "leftover_markers": [], "ast_ab_complete_block_present": false, "continuation_human_notes_present": true, "gates_present": {"P2_100M": true, "Base_100M": true, "P3_30M": true}, "ood_scores_present": {"P2_100M": true, "Base_100M": true, "P3_30M": true}, "needle_scores_present": {"P2_100M": true, "Base_100M": true, "P3_30M": true}, "speed_present": {"P2_100M": true, "Base_100M": true}, "cold_lm_models_count": 6}
+
+
+appended Section 12 to FINAL_REPORT.md
+verify_final_artifacts.py rc=0
+VERIFY: 60/64 PASS, all_ok=False
+  [FAIL] 2B declared as target mix scale only: 
+  [FAIL] P5_base_100M BLAPO active and fast (<15ms all logged steps): max blapo_ms=45.439
+  [FAIL] AST A/B complete block embedded in FINAL_REPORT: 
+  [FAIL] post_chain_health missing is empty list: pch={}
+
+verification summary keys: {'n_pass': 60, 'n_total': 64, 'all_ok': False}
+failed checks count=4 -> [{"name": "2B declared as target mix scale only", "ok": false, "detail": ""}, {"name": "P5_base_100M BLAPO active and fast (<15ms all logged steps)", "ok": false, "detail": "max blapo_ms=45.439"}, {"name": "AST A/B complete block embedded in FINAL_REPORT", "ok": false, "detail": ""}, {"name": "post_chain_health missing is empty list", "ok": false, "detail": "pch={}"}]

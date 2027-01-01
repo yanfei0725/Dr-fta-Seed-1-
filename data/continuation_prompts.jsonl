@@ -1,0 +1,16 @@
+{"id":"zh_story_01","lang":"zh","domain":"story","prompt":"傍晚的雨刚停，林澈推开旧书店二楼那扇吱呀作响的木窗，看见街对面的路灯下站着一位"}
+{"id":"zh_science_01","lang":"zh","domain":"science","prompt":"当两块磁铁的同极逐渐靠近时，如果保持外力不变，它们之间的排斥力会"}
+{"id":"zh_daily_01","lang":"zh","domain":"daily","prompt":"奶奶把晒好的棉被收回屋里，一边拍打着上面的灰尘，一边笑着对我说，今年冬天的太阳"}
+{"id":"zh_history_01","lang":"zh","domain":"knowledge","prompt":"唐朝长安城作为当时世界上人口最多的城市之一，其坊市制度的特点在于"}
+{"id":"zh_dialog_01","lang":"zh","domain":"dialogue","prompt":"甲：明天的登山计划要不要改到下周？天气预报说有大风。\n乙：我觉得可以先看看"}
+{"id":"zh_logic_01","lang":"zh","domain":"logic","prompt":"如果所有的猫都是动物，而小黑是一只猫，那么根据三段论可以推出"}
+{"id":"zh_code_01","lang":"zh","domain":"code","prompt":"下面是一个用 Python 计算斐波那契数列第 n 项的递归函数：\n```python\ndef fib(n):"}
+{"id":"zh_tech_01","lang":"zh","domain":"knowledge","prompt":"在显卡渲染三维场景的过程中，光栅化的主要作用是把三角形图元"}
+{"id":"en_story_01","lang":"en","domain":"story","prompt":"The old lighthouse keeper climbed the narrow spiral stairs every evening just before sunset, carrying"}
+{"id":"en_science_01","lang":"en","domain":"science","prompt":"When water reaches its boiling point at standard atmospheric pressure, the additional heat energy supplied"}
+{"id":"en_daily_01","lang":"en","domain":"daily","prompt":"She opened the kitchen window to let in the morning breeze and noticed that the neighbor's cat was"}
+{"id":"en_knowledge_01","lang":"en","domain":"knowledge","prompt":"The primary purpose of photosynthesis in green plants is to convert light energy into"}
+{"id":"en_dialog_01","lang":"en","domain":"dialogue","prompt":"Alice: Are you coming to the library with us this afternoon?\nBob: I can't make it before three, because"}
+{"id":"en_logic_01","lang":"en","domain":"logic","prompt":"If all birds have feathers and a penguin is a bird, then it follows logically that"}
+{"id":"en_code_01","lang":"en","domain":"code","prompt":"To compute the factorial of a non-negative integer n in Python, we can write:\n```python\ndef factorial(n):"}
+{"id":"en_tech_01","lang":"en","domain":"knowledge","prompt":"In a distributed database system, replication is primarily used to improve fault tolerance by"}

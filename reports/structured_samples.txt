@@ -1,0 +1,256 @@
+=== 样本 1 [zh/time_change/program/σ=0] tokens=76 ===
+<u>秦语嫣的时间记录：<time> 1976–1986年 职位=助理研究员；<time> 1986–1992年 职位=项目负责人；<time> 1992年以后 职位=实验室主任。 <sep> 1976年时，秦语嫣的职位是否等于项目负责人？<a><ans>否（1976年对应的职位是助理研究员）<end>
+
+=== 样本 2 [zh/compose_multi/program/σ=0] tokens=84 ===
+江临川位于杭州高新区；杭州是洛阳下辖的行政区；而洛阳地处成都都会圈内（成都是省级直辖市或副省级核心城市）。
+杭州的上级管辖城市是哪一座？江临川所在的杭州是不是直接隶属于成都？
+→ 洛阳；不是，杭州隶属于洛阳
+
+=== 样本 3 [zh/conflict_detect/program/σ=0] tokens=109 ===
+档案甲记载：裴砚舟在2020年的工作单位是青云制造。<cf> 档案乙却写道：裴砚舟在2025年的工作单位是沧浪物流。（注：两份档案记录的是不同年份的状态）。
+这两份档案关于裴砚舟的记录是否构成事实矛盾？
+→ 不构成矛盾：两者描述的是不同时间（2020年与2025年），属性随时间可以合理变化，并未断言同一时刻状态互斥
+
+=== 样本 4 [zh/conflict_detect/real_kg/σ=0] tokens=153 ===
+知识卡A（来自DBpedia）：Erika Andreeva 的“出生地”是“Krasnoyarsk”。<cf> 知识卡B（来自另一份冲突记录，且声明与A描述同一时间点同一属性事实）：Erika Andreeva 的“出生地”不是“Krasnoyarsk”（显式否定命题A）。
+命题A与命题B能否同时为真？它们之间是什么关系？
+→ 不能同时为真，二者构成逻辑矛盾（P 与 ¬P）：一个断言“Erika Andreeva 的出生地是 Krasnoyarsk”，另一个在相同时刻否定同一命题
+
+=== 样本 5 [zh/merge_facts/real_kg/σ=0] tokens=206 ===
+给定真实关系事实 F1：“Government House, Grenada”的“所在地”是“Grenada”；事实 F2：“Grenada”的“首都/首府”是“St. George's, Grenada”。图合并规则规定：若存在 F1: (X, r1, M) 与 F2: (M, r2, Z)，则合成派生关系边 (X, r2, Z)（记作“X 的经由 r1 的 r2”）。
+问题：依据上述合并规则与事实 F1、F2，新合成的派生边（主体、关系、客体）是什么？
+回答：结论是：（Government House, Grenada，首都/首府，St. George's, Grenada）（路径 X=Government House, Grenada → M=Grenada → Z=St. George's, Grenada）。
+
+=== 样本 6 [en/time_change/program/σ=0] tokens=80 ===
+Intervals for Hannah Kowalski: [1991, 1995) -> job title = Research Associate; [1995, 2000) -> Project Lead; [2000, present) -> Lab Director.
+Q: Was Hannah Kowalski's job title equal to Project Lead in 2006?
+A: No (Lab Director applied in 2006)
+
+=== 样本 7 [en/compose_multi/natural_extract/σ=1] tokens=208 ===
+<u>Real sentence A: "Personal life
+Bell was born in Indiana, studied design and photography at the University of Cincinnati, then moved to California, receiving MFA from the UCLA School of Theater, Film and Television in 1990."
+Real sentence B: "His work in this area has been called "the soundest, and most useful study of human heredity proposed in nineteenth-century America...Bell's most notable contribution to basic science, as distinct from invention."
+
+Early life
+Bell was born in Edinburgh, Scotland, on March 3, 1847." <sep> Both sentences mention "Bell". What does sentence A state about Bell, and what does sentence B state about Bell?<a><ans>In A: "Indiana" (relation: was born in); in B: "Edinburgh" (relation: was born in)<end>
+
+=== 样本 8 [en/conflict_detect/real_kg/σ=0] tokens=100 ===
+Fact card A (DBpedia): Adele Raemer has birthplace = 'The Bronx'. An independent summary card B states the same fact: Adele Raemer is recorded with birthplace equal to 'The Bronx'.
+Question: Is there any factual contradiction between statement A and statement B?
+Answer: No contradiction: both affirm 'Adele Raemer' has birthplace 'The Bronx'.
+
+=== 样本 9 [en/uncertain_missing/natural_extract/σ=0] tokens=102 ===
+<u>English edition, (New York: Schwartz, Kirwin, and Fauss, 1893), pp.. 2011)
+1927 – Walter Bahr, American soccer player, coach, and manager (d. <sep> Does the provided passage explicitly state a equity share ownership between English and New York?<a><ans>Not stated in the passage; the equity share ownership between English and New York cannot be determined from this text<end>
+
+=== 样本 10 [other/uncertain_missing/real_kg/σ=0] tokens=113 ===
+Subgrafo cerrado (mundo cerrado: solo existen las aristas listadas): (Costa Rica, currency, Costa Rican colón) ; (Costa Rica, official language, Costa Rican Spanish)
+Question: ¿Cuál es el objeto O en la tripleta (Costa Rica, official language, O)?
+Answer: Costa Rican Spanish (arista explícita en la lista).
+
+=== 样本 11 [zh/compose_multi/program/σ=0] tokens=160 ===
+<kg>皓月传媒 <rel> 供应 <sep> 电池模组 <sep> 远山研究所 <sep> 远山研究所 <rel> 供货给 <sep> 蓝湾港口 <sep> 皓月传媒 <rel> 不直接供货给 <sep> 蓝湾港口<end>
+<u>蓝湾港口用到的电池模组最初由哪家供应商制造？蓝湾港口的电池模组能绕开远山研究所直接来自皓月传媒吗（按给定供应链路）？<a><ans>最初由皓月传媒制造；按给定链路不能绕开远山研究所，因为皓月传媒只供货给远山研究所，再由远山研究所交给蓝湾港口<end>
+
+=== 样本 12 [zh/conflict_detect/program/σ=0] tokens=78 ===
+档案甲记载：霍峻熙在2021年的常驻城市是无锡。另一份独立核验报告也确认：霍峻熙在2021年的常驻城市为无锡。
+这两段陈述之间有没有事实冲突？
+→ 没有矛盾：两份记录都指向同一主体霍峻熙在2021年的常驻城市=无锡，内容一致
+
+=== 样本 13 [zh/long_range_ref/manual/σ=0] tokens=251 ===
+开源项目 启明医院 的主分支 main 在周一的提交 15 中由贡献者 宋清欢 把默认缓存上限从 64MB 改成 128MB。周三，维护者 许星河 在 issue 里留言建议“为了兼容嵌入式设备，还是把上限调回 64MB”，而贡献者 梅若雪 当天直接提交了一个仅修改 README 文档的补丁，没有动任何配置代码。项目治理文档规定：修改核心配置文件必须获得两名维护者的 Approve 才能合入 main；仅修改文档目录下的文件则只需一名维护者 Approve。仓库权限页写明当前拥有维护者权限的账号只有两个：许星河 和 孟繁星（其中 宋清欢 只是普通贡献者，没有维护者权限）。另外，分支 release-2 冻结规则写明：自周五零点起 release-2 禁止任何非热修复提交。
+材料开头所说的默认缓存修改（从 64MB 到 128MB）是谁在哪一天完成的？
+→ 是贡献者宋清欢在周一的提交 15 中完成的
+
+=== 样本 14 [zh/uncertain_missing/program/σ=0] tokens=137 ===
+祁云舒与林岚于去年签署了一份50万元的个人借款协议（明确写明借款人是林岚，出借人是祁云舒）。背景补充：林岚同时在程望舒公司担任产品经理，程望舒公司的法人代表也是祁云舒。
+问题：林岚与祁云舒之间是否存在个人借贷关系？具体方向是什么？
+回答：结论是：存在：林岚是借款人（欠款方），祁云舒是出借人（债权方），依据双方签署的个人借款协议。
+
+=== 样本 15 [en/time_change/natural_extract/σ=0] tokens=110 ===
+Original passage sentence: "He was drafted in the sixth round of the 2000 CFL Draft by the Blue Bombers and joined the team's practice squad at the start of the 2001 CFL season."
+Question: What does this sentence report for the time points 2000 and 2001 respectively (quote the exact wording near each year)?
+Answer: At 2000: "CFL Draft by the Blue Bombers and joined the team's practice squ"; at 2001: "CFL season.".
+
+=== 样本 16 [en/conflict_detect/program/σ=0] tokens=102 ===
+<kg>Daphne Laurent <rel> home city <sep> Berlin <time> 2021 <sep> Daphne Laurent <rel> home city <sep> Malmo <time> 2021 <sep> unique_per_year<end>
+<u>Can both statements hold simultaneously, and if not, what attribute is in conflict?<a><ans>Contradiction: both cannot be true; for subject Daphne Laurent in 2021, attribute 'home city' is assigned mutually exclusive values Berlin and Malmo<end>
+
+=== 样本 17 [en/merge_facts/natural_extract/σ=1] tokens=119 ===
+<u>Real causal sentence: "It is, however, possible that these similarities resulted because of the laws of physics and chemistry - rather than through universal common descent - and therefore resulted in convergent evolution." <sep> Identify the effect part and the cause part expressed by this sentence.<a><ans>Cause segment: "of the laws of physics and chemistry - rather than through universal common descent - and therefore resulted in convergent evolution"; connected effect context: "It is, however, possible that these similarities resulted"<end>
+
+=== 样本 18 [other/compose_multi/real_kg/σ=0] tokens=134 ===
+<u><kg>Weimar Republic <rel> currency <sep> Reichsmark <sep> Weimar Republic <rel> officialLanguage <sep> Standard German <sep> Beginnend bei Weimar Republic: Welcher Zielknoten wird über „currency“ und danach „officialLanguage“ erreicht, und welcher Zwischenknoten liegt dazwischen?<a><ans>Zielknoten ist Standard German, erreicht über den Zwischenknoten Reichsmark<end>
+
+=== 样本 19 [zh/time_change/natural_extract/σ=0] tokens=124 ===
+原文句子：“第四任：李來長（1953年7月27日－1956年2月24日）”
+请按原文梳理这句话中两个时间点（1953年7月27日 与 1956年2月24日）各自紧跟陈述的情况，说明同一事项随时间有何记录变化（仅引用原句信息）。
+→ 按原句顺序：1953年7月27日对应“－”，到1956年2月24日对应“）”；两个年份节点记录的内容不同，体现先后顺序
+
+=== 样本 20 [zh/compose_multi/real_kg/σ=0] tokens=113 ===
+<u>知识库条目摘录：Telangana Grameena Bank 的母公司为 Government of India；另外档案注明 Telangana Grameena Bank 的所有者为 Government of India。 <sep> 请分别给出“Telangana Grameena Bank”的“母公司”和“Telangana Grameena Bank”的“所有者”。<a><ans>Telangana Grameena Bank 的母公司是 Government of India；Telangana Grameena Bank 的所有者是 Government of India<end>
+
+=== 样本 21 [zh/conflict_detect/real_kg/σ=0] tokens=97 ===
+知识卡A（来自DBpedia）：Gajaaga 的“使用货币”是“Gold”。另一份独立摘要卡B复述道：Gajaaga 对应的“使用货币”同样是“Gold”。
+问题：命题A与命题B之间是否存在事实矛盾？
+回答：结论是：不存在矛盾：两者一致断言“Gajaaga 的使用货币是 Gold”，没有互相否定。
+
+=== 样本 22 [zh/uncertain_missing/program/σ=0] tokens=133 ===
+<u>殷浩宇与周远于去年签署了一份50万元的个人借款协议（明确写明借款人是周远，出借人是殷浩宇）。背景补充：周远同时在甘沛霖公司担任产品经理，甘沛霖公司的法人代表也是殷浩宇。 <sep> 周远与殷浩宇之间是否存在个人借贷关系？具体方向是什么？<a><ans>存在：周远是借款人（欠款方），殷浩宇是出借人（债权方），依据双方签署的个人借款协议<end>
+
+=== 样本 23 [en/time_change/natural_extract/σ=0] tokens=91 ===
+Original passage sentence: "He announced in June 2007 that he would retire as artistic director of the Stephen Joseph Theatre after the 2008 season."
+Question: What does this sentence report for the time points 2007 and 2008 respectively (quote the exact wording near each year)?
+Answer: At 2007: "that he would retire as artistic director of the Stephen Joseph"; at 2008: "season.".
+
+=== 样本 24 [en/conflict_detect/program/σ=0] tokens=102 ===
+<kg>Elias Novak <rel> home city <sep> Naples <time> 2021 <sep> Elias Novak <rel> home city <sep> Porto <time> 2021 <sep> unique_per_year<end>
+<u>Can both statements hold simultaneously, and if not, what attribute is in conflict?<a><ans>Contradiction: both cannot be true; for subject Elias Novak in 2021, attribute 'home city' is assigned mutually exclusive values Naples and Porto<end>
+
+=== 样本 25 [en/merge_facts/manual/σ=1] tokens=306 ===
+Bakery Vanguard Optics follows fermentation sheet F-6: sourdough bulk fermentation yields best volume when dough temperature stays between 24°C and 26°C for 4 hours; if dough temperature exceeds 29°C for over 30 minutes, yeast activity peaks early and flavor acidifies, requiring a reduced bake schedule. Baker Nadia Hassan set the dough warmer to 25°C at 05:00. At 06:15 baker Tessa Brennan opened the warmer door for cleaning and accidentally bumped the thermostat dial to 31°C. The probe logged 30.5°C continuously from 06:25 to 07:10. Head baker Rafael Mendes tastes one sample loaf every afternoon.
+Q: Does the dough temperature exposure from 06:25 to 07:10 meet the F-6 criterion for early yeast peak and flavor acidification?
+A: Yes: probe temperature was 30.5°C (> 29°C) continuously from 06:25 to 07:10, which is 45 minutes — exceeding the 30-minute threshold stated in F-6 — so F-6 says yeast activity peaks early and flavor acidifies, requiring a reduced bake schedule
+
+=== 样本 26 [other/merge_facts/program/σ=0] tokens=90 ===
+Règle : si la température de la cuve dépasse 33 °C, la pompe de refroidissement doit démarrer immédiatement. Mesure actuelle : la température est de 42 °C.
+Question: La pompe de refroidissement doit-elle démarrer ?
+Answer: Oui, elle doit démarrer car 42 °C dépasse 33 °C.
+
+=== 样本 27 [zh/time_change/real_kg/σ=0] tokens=139 ===
+<kg>维基数据真实陈述：奥古斯托·皮诺切特 的“的配偶是”带有时间限定条件 <time> 开始时间 1943 年、结束时间 2006 年，在该时间段内对应的对象是“Q2287542”。<end>
+<u>根据该带时间限定词的陈述，奥古斯托·皮诺切特 在 1962 年的“的配偶是”是什么？（前提：1962 落在上述有效时间区间内）<a><ans>Q2287542（因为 1962 年位于 1943–2006 的有效时间限定区间内）<end>
+
+=== 样本 28 [zh/conflict_detect/program/σ=0] tokens=135 ===
+<kg>江临川 <rel> 常驻城市 <sep> 青岛 <time> 2021 <sep> 江临川 <rel> 常驻城市 <sep> 苏州 <time> 2021 <sep> 同一属性同年唯一<end>
+<u>档案甲记载：江临川在2021年的常驻城市是青岛。与档案乙却写道：江临川在2021年的常驻城市是苏州。能否同时为真？矛盾涉及什么属性？<a><ans>存在矛盾，不能同时为真：同一主体江临川在2021年的同一属性“常驻城市”同时被断言为“青岛”和“苏州”（互斥值）<end>
+
+=== 样本 29 [zh/merge_facts/natural_extract/σ=0] tokens=92 ===
+<u>真实语料因果句：“一氧化碳(CO)中毒和致命常常是由于烟筒出问题导致的，或是在屋子里烧煤” <sep> 按原句的因果结构拆解：引发结果的原因是什么？产生的结果又是什么？<a><ans>原因：“烟筒出问题”；结果：“的，或是在屋子里烧煤”（原文由因果连接词将二者连接）<end>
+
+=== 样本 30 [zh/uncertain_missing/manual/σ=0] tokens=281 ===
+<u>货运调度中心 灵犀半导体 规定：从 成都 发往 无锡 的 K-12 次列车，牵引机车在 宁波 枢纽站必须更换一次司机乘务组，且编组站按规定不得超过 45 节车厢。调度表上 K-12 次原定挂车 42 节，由司机 许星河 从 成都 值乘至 宁波，再由司机 裴砚舟 从 宁波 接续值乘至终点 无锡。中途临客加挂作业时，车站值班员 储望海 临时加挂了 5 节平板车，而隔壁调度台的记录屏仍显示“总编组 42 节”。此外，站长 屠岸贾 出差在外，站内临时负责人是副站长 夏栀言。 <sep> 发现超编后，副站长 夏栀言 有没有权力批准这趟车带病超编发车？<a><ans>尚不能确定：材料只介绍了夏栀言是站内临时负责人，没有给出站内规章中副站长的超编特批权限或是否必须拆减至 45 节以下的细则<end>
+
+=== 样本 31 [en/compose_multi/program/σ=1] tokens=165 ===
+<u>In Meridian Energy's reporting chart, Tobias Richter directly supervises Bianca Rossi, and Bianca Rossi directly supervises Tessa Brennan. Separately, Clara Bennett is a peer of Bianca Rossi and does not supervise Tessa Brennan. <sep> Who is the direct supervisor of Tessa Brennan's direct supervisor, and is Clara Bennett a direct supervisor of Tessa Brennan?<a><ans>Tobias Richter; no, Bianca Rossi (not Clara Bennett) is Tessa Brennan's direct supervisor<end>
+
+=== 样本 32 [en/conflict_detect/real_kg/σ=1] tokens=134 ===
+<kg>Fact card A (DBpedia): Kesrick has author = 'Lin Carter'. <cf> Fact card B (from a conflicting report referring to the same time and attribute) explicitly states: Kesrick does NOT have author equal to 'Lin Carter'.<end>
+<u>Can statement A and statement B both be true at once? What logical relation holds between them?<a><ans>No, they cannot both be true: they are contradictory (P vs not-P) over the same subject 'Kesrick', attribute 'author' and value 'Lin Carter'<end>
+
+=== 样本 33 [en/uncertain_missing/manual/σ=1] tokens=241 ===
+<u>Journal BluePeak Logistics editorial policy E-3 states: a reviewer must decline a manuscript if they co-authored a paper with any of its authors within the past 36 months, or if they work at the same department as a listed author; financial funding from the same broad agency is not by itself a conflict. Editor Nathan Brooks assigned manuscript MS-11 to reviewer Yuna Park. Reviewer Yuna Park submitted a detailed report without disclosing that he co-authored a conference paper with first author Kieran Patel fourteen months ago. Managing editor Chloe Dubois discovered the overlap from an online CV two weeks later. <sep> Does the text state whether managing editor Chloe Dubois rejected or withdrew reviewer Yuna Park's report after finding the CV?<a><ans>Cannot be determined: the passage states when and how Chloe Dubois discovered the overlap (from an online CV two weeks later) but never states what administrative action Chloe Dubois subsequently took<end>
+
+=== 样本 34 [zh/time_change/program/σ=0] tokens=97 ===
+<time> 1976年纪云禾的任职单位是星云科技，<time> 1980年变更为启明医院，<time> 1988年再次变更为沧浪物流。
+问题：从1976年到1988年，纪云禾的任职单位发生了几次变化？最新值是什么？
+回答：结论是：经历了两次变化：星云科技 → 启明医院 → 沧浪物流，最新的是沧浪物流。
+
+=== 样本 35 [zh/compose_multi/real_kg/σ=0] tokens=163 ===
+在知识图谱中，实体“13th Logistic Battalion "Aquileia”的“所属国家”指向节点“Italy”；而节点“Italy”的“首都/首府”指向“Rome”。
+沿有向图路径从“13th Logistic Battalion "Aquileia”出发，先沿“所属国家”走一跳、再沿“首都/首府”走第二跳，最终到达的目标节点是什么？中间连接节点是什么？
+→ 目标节点是“Rome”，中间连接节点是“Italy”（路径：13th Logistic Battalion "Aquileia —[所属国家]→ Italy —[首都/首府]→ Rome）
+
+=== 样本 36 [zh/conflict_detect/real_kg/σ=0] tokens=98 ===
+<kg>知识卡A（来自DBpedia）：Afghanistan 的“官方语言”是“Dari”。另一份独立摘要卡B复述道：Afghanistan 对应的“官方语言”同样是“Dari”。<end>
+<u>命题A与命题B之间是否存在事实矛盾？<a><ans>不存在矛盾：两者一致断言“Afghanistan 的官方语言是 Dari”，没有互相否定<end>
+
+=== 样本 37 [zh/uncertain_missing/natural_extract/σ=0] tokens=169 ===
+1926年“中山舰事件”后，周恩来辞去黄埔军校政治部主任之职，并在年底前往上海，出任中共中央军委书记兼中共江浙区委军委书记。1978年，中共中央组织修改宪法，《七八宪法》获得通过，但依然带有浓厚的文革色彩和局限性，成为中华人民共和国历史上的第三部宪法
+问题：仅根据这段真实语料，中山舰事 与 周恩来辞 之间的“婚姻/配偶关系”在原文中是否有明确记载？能否给出结论？
+回答：结论是：原文未明确记载二者之间的婚姻/配偶关系，因此该具体关系尚不能确定（不能因为两者出现在同一段落就臆测存在该关系）。
+
+=== 样本 38 [en/time_change/natural_extract/σ=1] tokens=128 ===
+Original passage sentence: "John Albert Carroll (July 30, 1901 – August 31, 1983) was an American attorney and politician who served as a Democratic United States Representative and United States Senator from Colorado."
+Question: What does this sentence report for the time points 1901 and 1983 respectively (quote the exact wording near each year)?
+Answer: At 1901: "August 31, 1983) was an American attorney and politician who s"; at 1983: ") was an American attorney and politician who served as a Democra".
+
+=== 样本 39 [en/conflict_detect/natural_extract/σ=1] tokens=153 ===
+<u>Text 1 (real corpus sentence): "It was written by Izumi Okazaki, and illustrated by Fumio." This states that It is connected by 'was written by' to Izumi Okazaki. <cf> Statement 2 (explicit denial from another note) says: It is false that It has 'was written by' equal to Izumi Okazaki. <sep> Do Text 1's assertion and Statement 2 contradict each other?<a><ans>Yes, they contradict each other: one asserts 'It' has was written by 'Izumi Okazaki' and the other explicitly denies that exact proposition<end>
+
+=== 样本 40 [en/uncertain_missing/natural_extract/σ=0] tokens=106 ===
+Belgians speak with a funny accent, snub the Gauls, and always eat sliced roots deep-fried in bear fat.. 1 Andy Roddick in the quarterfinals, while Agassi had defeated No.
+Q: Does the provided passage explicitly state a loan debt between Belgians and Gauls?
+A: Not stated in the passage; the loan debt between Belgians and Gauls cannot be determined from this text
+
+=== 样本 41 [zh/time_change/program/σ=0] tokens=77 ===
+阮青禾的时间记录：<time> 1979–1982年 居住城市=青岛；<time> 1982–1991年 居住城市=济南；<time> 1991年以后 居住城市=洛阳。
+1994年时，阮青禾的居住城市是否等于济南？
+→ 否（1994年对应的居住城市是洛阳）
+
+=== 样本 42 [zh/compose_multi/manual/σ=0] tokens=285 ===
+<u>音乐厂牌 星云科技 与歌手 顾承泽 签约录制单曲《夜航》。版权授权书记载：词曲著作权属于词曲作者 宋清欢，录音母带版权归厂牌 星云科技 所有，授权商用期限为 2021 年 1 月 1 日至 2025 年 12 月 31 日。混音师 温以宁 在 2023 年 6 月交付了最终母带 V3；而歌手 顾承泽 在 2026 年 2 月的一场商业演唱会擅自播放了母带 V3 作为伴奏，声称“我自己参与演唱的歌我随便用”。制作人 谢云深 指出：原词曲作者 宋清欢 早在 2025 年 12 月就发函表示到期后不再续签商业录音授权。 <sep> 词曲著作权、录音母带版权归分别属于谁？歌手 顾承泽 拥有词曲著作权或母带版权吗（按材料）？<a><ans>词曲著作权属于词曲作者宋清欢，录音母带版权归厂牌星云科技所有；按材料，歌手顾承泽既不是词曲著作权人也不是录音母带版权人（他只是参与演唱者）<end>
+
+=== 样本 43 [zh/conflict_detect/real_kg/σ=0] tokens=107 ===
+<u>知识卡A（来自DBpedia）：General Motors Diesel 的“母公司”是“General Motors Canada”。另一份独立摘要卡B复述道：General Motors Diesel 对应的“母公司”同样是“General Motors Canada”。 <sep> 命题A与命题B之间是否存在事实矛盾？<a><ans>不存在矛盾：两者一致断言“General Motors Diesel 的母公司是 General Motors Canada”，没有互相否定<end>
+
+=== 样本 44 [zh/uncertain_missing/program/σ=0] tokens=132 ===
+柳承宇与萧北辞于去年签署了一份50万元的个人借款协议（明确写明借款人是萧北辞，出借人是柳承宇）。背景补充：萧北辞同时在江临川公司担任产品经理，江临川公司的法人代表也是柳承宇。
+问题：萧北辞与柳承宇之间是否存在个人借贷关系？具体方向是什么？
+回答：结论是：存在：萧北辞是借款人（欠款方），柳承宇是出借人（债权方），依据双方签署的个人借款协议。
+
+=== 样本 45 [en/time_change/natural_extract/σ=1] tokens=151 ===
+Original passage sentence: "Morejón, as of 2013, is director of Revista Union, the journal of the Unión de Escritores y Artistas de Cuba (the Union of Writers and Artists of Cuba; UNEAC); in 2008, she was elected president of the writer's section of UNEAC."
+Q: What does this sentence report for the time points 2013 and 2008 respectively (quote the exact wording near each year)?
+A: At 2013: "is director of Revista Union, the journal of the Unión de Escri"; at 2008: "she was elected president of the writer's section of UNEAC."
+
+=== 样本 46 [en/conflict_detect/natural_extract/σ=1] tokens=155 ===
+Text 1 (real corpus sentence): "Education and early years
+Michel Bakhoum was born in June 1913 in Cairo." This states that Michel Bakhoum is connected by 'was born in' to June. <cf> Statement 2 (explicit denial from another note) says: It is false that Michel Bakhoum has 'was born in' equal to June.
+Question: Do Text 1's assertion and Statement 2 contradict each other?
+Answer: Yes, they contradict each other: one asserts 'Michel Bakhoum' has was born in 'June' and the other explicitly denies that exact proposition.
+
+=== 样本 47 [en/uncertain_missing/natural_extract/σ=0] tokens=92 ===
+Sam Johnson and his wife Margaret had nine children.. Climatic zones vary with latitude; the warmest zones stretch across the Atlantic north of the equator.
+Q: Does the provided passage explicitly state a equity share ownership between Sam Johnson and Margaret?
+A: Not stated in the passage; the equity share ownership between Sam Johnson and Margaret cannot be determined from this text
+
+=== 样本 48 [zh/time_change/program/σ=0] tokens=83 ===
+<kg>纪云禾 <rel> 职位 <sep> 助理研究员 <time> 1980 <sep> 项目负责人 <time> 1986 <sep> 实验室主任 <time> 1995<end>
+<u>从1980年到1995年，纪云禾的职位发生了几次变化？最新值是什么？<a><ans>经历了两次变化：助理研究员 → 项目负责人 → 实验室主任，最新的是实验室主任<end>
+
+=== 样本 49 [zh/compose_multi/manual/σ=0] tokens=302 ===
+<u>货运调度中心 灵犀半导体 规定：从 苏州 发往 厦门 的 K-8 次列车，牵引机车在 长沙 枢纽站必须更换一次司机乘务组，且编组站按规定不得超过 45 节车厢。调度表上 K-8 次原定挂车 42 节，由司机 穆清歌 从 苏州 值乘至 长沙，再由司机 夏栀言 从 长沙 接续值乘至终点 厦门。中途临客加挂作业时，车站值班员 萧北辞 临时加挂了 5 节平板车，而隔壁调度台的记录屏仍显示“总编组 42 节”。此外，站长 白露微 出差在外，站内临时负责人是副站长 苏晚晴。 <sep> K-8 次列车在两个区段（苏州→长沙 与 长沙→厦门）的司机分别是谁？在 长沙 发生的工作变化叫什么？<a><ans>苏州到长沙区段司机是穆清歌，长沙到厦门区段司机是夏栀言；在枢纽站长沙发生的是乘务司机组更换（更换一次值乘司机）<end>
+
+=== 样本 50 [zh/long_range_ref/program/σ=2] tokens=1368 ===
+<u>在星轨计划立项文件的首页明确写着：本项目的唯一技术负责人是欧文博（其余出现的名字均为外围行政协助人员，不具备技术负责人身份）。同期的溪流100子课题由顾承泽负责日常考勤，办公地点在长沙，该子课题与主项目的预算互不通用（记录编号1）。同期的青禾101子课题由叶知秋负责日常考勤，办公地点在大连，该子课题与主项目的预算互不通用（记录编号2）。同期的微光102子课题由燕归宁负责日常考勤，办公地点在成都，该子课题与主项目的预算互不通用（记录编号3）。同期的微光103子课题由屠岸贾负责日常考勤，办公地点在福州，该子课题与主项目的预算互不通用（记录编号4）。同期的长风104子课题由傅斯年负责日常考勤，办公地点在珠海，该子课题与主项目的预算互不通用（记录编号5）。同期的溪流105子课题由夏栀言负责日常考勤，办公地点在合肥，该子课题与主项目的预算互不通用（记录编号6）。同期的微光106子课题由程望舒负责日常考勤，办公地点在合肥，该子课题与主项目的预算互不通用（记录编号7）。同期的磐石107子课题由费南星负责日常考勤，办公地点在南昌，该子课题与主项目的预算互不通用（记录编号8）。同期的微光108子课题由林岚负责日常考勤，办公地点在长沙，该子课题与主项目的预算互不通用（记录编号9）。同期的松涛109子课题由陆景行负责日常考勤，办公地点在昆明，该子课题与主项目的预算互不通用（记录编号10）。同期的青禾110子课题由沈知行负责日常考勤，办公地点在苏州，该子课题与主项目的预算互不通用（记录编号11）。同期的溪流111子课题由秦墨白负责日常考勤，办公地点在青岛，该子课题与主项目的预算互不通用（记录编号12）。同期的微光112子课题由顾承泽负责日常考勤，办公地点在无锡，该子课题与主项目的预算互不通用（记录编号13）。同期的微光113子课题由叶知秋负责日常考勤，办公地点在南昌，该子课题与主项目的预算互不通用（记录编号14）。同期的松涛114子课题由燕归宁负责日常考勤，办公地点在合肥，该子课题与主项目的预算互不通用（记录编号15）。同期的松涛115子课题由屠岸贾负责日常考勤，办公地点在三亚，该子课题与主项目的预算互不通用（记录编号16）。同期的砾石116子课题由傅斯年负责日常考勤，办公地点在三亚，该子课题与主项目的预算互不通用（记录编号17）。同期的长风117子课题由夏栀言负责日常考勤，办公地点在合肥，该子课题与主项目的预算互不通用（记录编号18）。同期的长风118子课题由程望舒负责日常考勤，办公地点在福州，该子课题与主项目的预算互不通用（记录编号19）。同期的松涛119子课题由费南星负责日常考勤，办公地点在苏州，该子课题与主项目的预算互不通用（记录编号20）。同期的长风120子课题由林岚负责日常考勤，办公地点在厦门，该子课题与主项目的预算互不通用（记录编号21）。同期的溪流121子课题由陆景行负责日常考勤，办公地点在西安，该子课题与主项目的预算互不通用（记录编号22）。同期的松涛122子课题由沈知行负责日常考勤，办公地点在洛阳，该子课题与主项目的预算互不通用（记录编号23）。同期的青禾123子课题由秦墨白负责日常考勤，办公地点在苏州，该子课题与主项目的预算互不通用（记录编号24）。同期的溪流124子课题由顾承泽负责日常考勤，办公地点在无锡，该子课题与主项目的预算互不通用（记录编号25）。同期的松涛125子课题由叶知秋负责日常考勤，办公地点在桂林，该子课题与主项目的预算互不通用（记录编号26）。同期的微光126子课题由燕归宁负责日常考勤，办公地点在合肥，该子课题与主项目的预算互不通用（记录编号27）。同期的青禾127子课题由屠岸贾负责日常考勤，办公地点在昆明，该子课题与主项目的预算互不通用（记录编号28）。同期的磐石128子课题由傅斯年负责日常考勤，办公地点在成都，该子课题与主项目的预算互不通用（记录编号29）。同期的青禾129子课题由夏栀言负责日常考勤，办公地点在三亚，该子课题与主项目的预算互不通用（记录编号30）。同期的青禾130子课题由程望舒负责日常考勤，办公地点在青岛，该子课题与主项目的预算互不通用（记录编号31）。同期的砾石131子课题由费南星负责日常考勤，办公地点在宁波，该子课题与主项目的预算互不通用（记录编号32）。同期的磐石132子课题由林岚负责日常考勤，办公地点在大连，该子课题与主项目的预算互不通用（记录编号33）。最终验收会上，主持人总结道：“此人正是当初立项文件首页正式任命的星轨计划唯一技术负责人。” <sep> 句中“此人”所指的星轨计划唯一技术负责人是谁？<a><ans>欧文博<end>
+
+=== 样本 51 [zh/uncertain_missing/natural_extract/σ=0] tokens=154 ===
+相反地，許多國民移民至美國、澳洲、紐西蘭等國家，或前往中國大陸定居。开普勒的第一定律，亦称為椭圆定律、軌道定律：每一个行星都沿著各自的椭圆轨道环绕著太阳，而太阳则处在椭圆的一个焦点上
+仅根据这段真实语料，相反地 与 許多國民 之间的“婚姻/配偶关系”在原文中是否有明确记载？能否给出结论？
+→ 原文未明确记载二者之间的婚姻/配偶关系，因此该具体关系尚不能确定（不能因为两者出现在同一段落就臆测存在该关系）
+
+=== 样本 52 [en/time_change/manual/σ=1] tokens=316 ===
+<u>At Solstice Bio Airport in Valencia, runway 2-7L was closed for resurfacing from Monday 22:00 until Wednesday 06:00. Operations officer Freya Holm logged that on Tuesday at 14:00 an inspection car drove along 2-7L to test the new asphalt. Pilot Rafael Mendes radioed air traffic control asking to land on 2-7L on Tuesday at 15:30 because runway 0-9L was congested. Airport regulation R-4 states: if a runway is closed by an active NOTAM notice and its surface temperature exceeds 55°C, no aircraft may land on it, regardless of surface dryness; a closed runway may only reopen after an official NOTAM cancellation signed by the duty manager Tessa Brennan. A whiteboard near the control tower still listed the old manager name Helena Costa, who retired last month. <sep> When was runway 2-7L closed, and during that closure what activity happened at Tuesday 14:00?<a><ans>Runway 2-7L was closed from Monday 22:00 to Wednesday 06:00; inside that window, on Tuesday at 14:00 operations officer Freya Holm logged an inspection car driving along it to test the new asphalt<end>
+
+=== 样本 53 [en/conflict_detect/real_kg/σ=0] tokens=103 ===
+<kg>Fact card A (DBpedia): Gonzales, Texas has founder = 'Green DeWitt'. An independent summary card B states the same fact: Gonzales, Texas is recorded with founder equal to 'Green DeWitt'.<end>
+<u>Is there any factual contradiction between statement A and statement B?<a><ans>No contradiction: both affirm 'Gonzales, Texas' has founder 'Green DeWitt'<end>
+
+=== 样本 54 [en/uncertain_missing/real_kg/σ=1] tokens=148 ===
+Closed KG subgraph (closed-world assumption: only explicitly listed edges exist as graph evidence in this subgraph): <kg>(Escape While I Can, publisher, Doubleday (publisher) <sep> (Escape While I Can, author, Melba Marlett) <sep> (Escape While I Can, country, American literature)
+Question: Query the closed subgraph: what is the object O in the triple (Escape While I Can, publisher, O)?
+Answer: Doubleday (publisher (explicitly listed edge in the subgraph: (Escape While I Can, publisher, Doubleday (publisher)).
+
+=== 样本 55 [zh/time_change/natural_extract/σ=0] tokens=153 ===
+<u>原文句子：“1938年，英国保守党代表麦克米伦写了一本名为《中间路线》（The Middle Way）的著作，其后他在1957年至1963年就任英国首相也是套用这个政治理念来管治英国” <sep> 请按原文梳理这句话中两个时间点（1957年 与 1963年）各自紧跟陈述的情况，说明同一事项随时间有何记录变化（仅引用原句信息）。<a><ans>按原句顺序：1957年对应“至”，到1963年对应“就任英国首相也是套用这个政治理念来管治英国”；两个年份节点记录的内容不同，体现先后顺序<end>
+
+=== 样本 56 [zh/conflict_detect/program/σ=0] tokens=98 ===
+<kg>岑今歌 <rel> 常驻城市 <sep> 西安 <time> 2021 <sep> 岑今歌 <rel> 常驻城市 <sep> 成都 <time> 2024 <sep> 记录时间不同<end>
+<u>这两份档案关于岑今歌的记录是否构成事实矛盾？<a><ans>不构成矛盾：两者描述的是不同时间（2021年与2024年），属性随时间可以合理变化，并未断言同一时刻状态互斥<end>
+
+=== 样本 57 [zh/merge_facts/natural_extract/σ=0] tokens=127 ===
+<u>真实语料因果句：“由于地球表面和大气层之间的磨擦，风速有很大的变化范围，如果热带气旋位于陆地上空的山峰或山脉附近也同样会导致这样的情况” <sep> 按原句的因果结构拆解：引发结果的原因是什么？产生的结果又是什么？<a><ans>原因：“地球表面和大气层之间的磨擦，风速有很大的变化范围，如果热带气旋位于陆地上空的山峰或山脉附近也同样会”；结果：“这样的情况”（原文由因果连接词将二者连接）<end>
+
+=== 样本 58 [zh/uncertain_missing/real_kg/σ=0] tokens=167 ===
+<u>给定封闭知识图谱子图（采用闭世界假设：只有子图中显式列出的关系边才算已知，未列出的关系边视为图中无证据）：<kg>Malawi -[首都/首府]-> Lilongwe <sep> Malawi -[官方语言]-> English language <sep> Malawi -[使用货币]-> Malawian kwacha <sep> 按闭世界子图查询，子图中是否给出了三元组（Malawi，出版方，?）的关系边？该关系结论能否确定？<a><ans>尚不能确定：封闭子图中没有列出主体“Malawi”的“出版方”关系边，闭世界规则下缺少该关系的图证据<end>
+
+=== 样本 59 [en/compose_multi/real_kg/σ=1] tokens=137 ===
+<kg>Ghostlight (2024 film <rel> director Alex Thompson (filmmaker <sep> Ghostlight (2024 film <rel> director Kelly O'Sullivan <sep> Ghostlight (2024 film <rel> country United States
+Question: Convert the above KG triples into a fluent natural-language paragraph preserving every relation fact.
+Answer: Ghostlight (2024 film's director is Alex Thompson (filmmaker; Ghostlight (2024 film's director is Kelly O'Sullivan; Ghostlight (2024 film's country is United States.
+
+=== 样本 60 [en/merge_facts/manual/σ=2] tokens=336 ===
+Supplier Helios Labs sent buyer Tessa Brennan a written quotation on March 1 offering 500 units at $15 each, expressly stating the offer is valid for acceptance until March 10. Deal rule D-1 (stated in the quotation terms) says: any reply that changes the unit price operates as a counteroffer and immediately voids the original offer; after a counteroffer voids the original, a later contract forms only when both parties expressly agree on a common price and sign the same written terms. On March 5, buyer Tessa Brennan emailed proposing to buy the 500 units at $40 each (where $40 is strictly lower than $15). On March 7, sales manager Helena Costa replied: 'We reject $40; we offer 500 units at $15 with net-30 payment terms.' On March 9, Tessa Brennan signed a written acceptance of the March 7 terms ($15, net-30), and Felix Wagner countersigned for Helios Labs on March 10 at 11:00. Legal officer Arjun Mehta keeps the company seal.
+Q: Applying explicit deal rule D-1 to Tessa Brennan's March 5 email proposing $40, what happens to the March 1 offer?
+A: The March 5 email operates as a counteroffer and immediately voids the original March 1 offer under rule D-1, because it changes the unit price from $15 to $40

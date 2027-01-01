@@ -1,0 +1,220 @@
+
+思考了 8s我建议接下来不要同时开很多优化分支，而是把 SXPL-4D 分成 训练正确性修复、生成质量修复、结构能力恢复、计算效率优化、20 亿 Token 扩训 五条主线，按依赖关系推进。最重要的原则是：先修复模型有没有正确学到东西，再优化它学习和运行的效率。 否则很可能花大量时间加速一条存在监督缺陷的训练路径。我会把当前报告已经证实的问题和我建议新增的优化方向分开，不把推测当成实验结论。一、第一阶段：先修复训练循环，这是最高优先级P0：必须先修1. 修复 use_cons 抢占 AST 标签的问题目前已经找到明确的代码缺陷：model_train.cpp 中，use_cons=true 时，整批样本被替换为一致性配对数据，并且调用：put_row(i, pr, nullptr);put_row(i + B/2, pr + 512, nullptr);这使 AST 标签全部变成 -1，最终 loss_ast=0。这不是调高 lw.ast 就能解决的。原来的 P3 虽然设置了 ast=0.2，但实际上没有获得 AST 分类监督。正确修复方式我建议将一个 batch 内部拆分为独立任务子集，而不是让一种任务覆盖另一种任务。例如 B=64：一个 batch 的任务分配示意LM 主任务32 行AST 结构关系16 行CONS 一致性配对16 行示意分配，不是最终固定比例；实际比例应由任务数据供应量和梯度贡献决定。关键是：AST 行必须保留真实 AST 标签。CONS 行只承担一致性任务，不覆盖 AST 行。LM 仍然正常计算。所有损失各自按有效样本数归一化。不允许因为某一行没有 AST 标签而让整个 batch 的 AST 任务失效。建议将训练代码拆成明确的几个阶段：Batch batch = loader.next</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>();TaskBatch lm_batch  = make_lm_batch(batch);TaskBatch ast_batch = make_ast_batch(batch);TaskBatch con_batch = make_cons_batch(batch);Losses losses;losses.lm      = model.loss_lm(lm_batch);losses.ast     = model.loss_ast(ast_batch);losses.cons    = model.loss_cons(con_batch);losses.recover = model.loss_recover(batch);losses.stable  = model.loss_stable(batch);Tensor total =    w_lm      * losses.lm +    w_ast     * losses.ast +    w_cons    * losses.cons +    w_recover * losses.recover +    w_stable  * losses.stable;这里是逻辑示意，不能直接当成与你现有 C++ API 完全匹配的可编译补丁。修复后的验收不能只看程序能不能运行。检查项目验收条件AST 标签AST 样本真实进入计算图AST Loss有效 AST batch 上非零AST 梯度AST 分类头梯度非零、有限CONS Loss独立计算，不再抢占 ASTLM Loss与原始实现保持合理一致数据覆盖结构桶不会被一致性分支全部替换先做 CPU 模拟、梯度检查，再做 HIP 小规模真实测试。另外，报告对 allow_cons=0 A/B 结果存在需要核实的记录：§7.2 写终稿时完整双臂汇总文件尚未生成，但后面的阶段判定又引用了 A/B 复证。应先核验最终磁盘上的 A/B 日志和结果文件，不能仅凭报告文字认定双臂已经完整通过。2. 修复后不要马上进行大规模训练先从 P2 权重恢复，保留原始 P2 和 P3，另外建立一个干净的新分支。我建议：实验Token目的AST-only1–2M确认 AST 真正学习AST + CONS3–5M确认两种监督共存Joint5–10M确认 LM 不被破坏OOD 评估独立进行检验真实结构能力这里最重要的不是训练量，而是要观察：AST 训练 loss 是否持续下降。AST 7 类分类准确率是否明显超过随机基线。OOD 开环 EM 是否从 0% 变成非零。CONS 是否确实改善配对一致性，而不是只让训练 loss 好看。LM CE 是否维持在 P2/P3 附近。如果 5M Token 后 AST 仍然没有明显进步，就先不要继续堆到 100M。二、第二阶段：修复生成复读和语义漂移P0：与 AST 修复并行排查这是当前最明显的用户可感知问题。P3 的 256 Token 续写：采样方式重复循环比例Greedy87.5%Temperature 0.8 / Top-k 406.25%虽然 P3 比 P2 有改善，但仍然不是稳定生成。报告中的原始续写还出现了符号串和局部短语循环。我不建议第一反应就加入 repetition penalty 或者改采样参数。那些可以缓解表象，但不一定解决根因。1. 首先检查三个地方A. 输出分布是否异常每隔 16 个生成 Token 记录：Top-1 概率。Top-5 概率和熵。EOS 概率。重复 Token 概率。logits 最大值、最小值。输出 Token 的语言和符号比例。尤其需要确认模型是不是逐渐进入低熵循环。B. 自回归状态是否漂移SXPL 每个新 Token 都会影响流形状态。需要分别记录：\Delta S_t=S_t-S_{t-1}以及：\|S_t\|,\quad\|\Delta S_t\|,\quad\operatorname{Var}(S_t)观察连续生成 32、64、128、256 Token 后，状态是否逐渐偏离训练时的状态分布。C. 训练与推理是否一致对同一个 Prompt：Teacher-forcing 逐 Token 输入。真正自回归逐 Token 生成。每一步对比状态和 logits。如果前 1–2 个 Token 就产生明显偏差，优先检查状态提交、chunk 边界和因果更新。2. 增加一个针对复读的训练诊断我建议增加一个轻量的循环检测目标，但暂时不直接作为主损失。先检测模型是否会在相同上下文状态下反复产生相同的局部输出。可以设计：L_{\text{loop}}\max(0,\operatorname{sim}(q_t,q_{t-k})-\tau)这里 是输出状态， 是回溯距离。但要注意：语言中自然存在重复结构，这个损失不能简单惩罚重复 Token，否则会破坏诗歌、代码、列表和正常语法。先做诊断，不要马上加入主训练。这一阶段的验收目标256 Token 连续生成。16 条固定 Prompt。Greedy 和采样两种模式。短周期重复率降到 0%。输出不再大量出现符号串。人工检查语义连贯性。我建议至少扩展到 100 条 Prompt，再把结果作为正式验收。三、第三阶段：真正让 AST 和结构传播发挥作用P1：训练机制优化这部分不能仅仅修复代码。你目前的结构化训练数据虽然有 13,999 条 OOD 数据、多个来源和六类核心能力，但正式训练时结构桶被抽中的次数非常少。例如 P3：总共 915 个优化步。结构桶只被抽中 46 个微步。这 46 个微步又全部被 CONS 分支覆盖。AST 真正获得监督的微步数为 0。因此，即使修复了代码，结构监督仍然可能过于稀疏。1. 建立独立的结构任务调度器我建议不要继续完全依赖普通语言桶的 deficit sampler 来间接决定 AST 训练频率。增加独立任务采样权重：P(task)\in\{P_{LM},P_{AST},P_{CONS},P_{RECOVER}\}每次训练根据任务选择合适的数据窗口，但共享模型参数。这样可以避免：AST 数据少就几乎不训练。CONS 数据多就抢占整个 batch。结构任务比例随语言桶采样随机波动。先用固定任务比例建立基准，再进行自适应调度。2. 不要让 AST 只学习七分类七类关系标签只是入口。我建议结构能力按以下顺序逐步训练：实体与关系识别A 与 B 是什么关系，识别实体、属性、时间和条件。关系保持同一实体的不同属性、不同时间信息不能混淆。关系组合A→B、B→C，模型必须能够组合出 A→C。冲突与不确定性能够识别互相矛盾的事实，也能在证据不足时拒绝猜测。远距离检索关系跨越多个文本片段后仍然能够恢复。这样才能真正检验 AST-G、AST-S、AST-X 是否学到了结构关系，而不是只学会分类。3. 增加结构状态的可观测性我还建议给 AST 增加几个诊断指标：节点之间的信息传播覆盖率。关系路径长度。节点状态相似度。跨区域信息传递成功率。多步传播后的信息衰减。结构关系恢复率。当前 Gate A 已经证明节点没有整体坍缩，但这并不等于它们已经学会了有意义的关系传播。四、第四阶段：优化计算速度P1：工程性能优化这里我建议先不要改架构。当前实测：SXPL：22,861 tok/s。Transformer：113,755 tok/s。SXPL 反向传播约 1044ms。SXPL 前向约 353ms。BLAPO 约 1.9ms。也就是说，优化器只占很小一部分时间，真正需要优化的是模型自身的反向计算。1. 优先优化反向 GEMM这是第一性能目标。我建议重点检查：模块优化方向优先级Rational SXPLGEMM 融合、分母计算融合最高OASPGroup Reduce 与状态更新融合最高ASTGather/Scatter 批量化高FCPE坐标更新和节点状态更新融合高AGETop-A 选择与后续 gather 减少中间缓冲高SLP输出投影和归一化融合中这里有一个很重要的原则：不要为了减少 kernel 数量而盲目融合。报告里的 bench_wgrad 已经证明，融合不是每个矩阵形状都能加速。有一个形状甚至只有 0.734 倍性能。应该针对每个形状分别测试：矩阵尺寸。转置方式。内存布局。读写次数。临时缓冲区。kernel launch 次数。实际占用率。然后选择融合、分离或者 rocBLAS 原生路径。2. OASP 要优化端到端成本，而不是只优化共享计算量现在 OASP：相关算子行数减少 75%。但整体前向+反向单步时间从 217.89ms 增加到 229.82ms。这意味着分组、归约、调度可能抵消共享计算的收益。我建议做三组对照：OASP 完全关闭。OASP 当前实现。OASP 静态分桶、预排序、固定缓冲区实现。重点是把：排序时间。分组时间。Reduce 时间。共享计算时间。状态回写时间。全部分开计时。如果第三种实现仍然不能改善端到端速度，就应该重新设计 OASP 的执行路径，而不是继续增加共享程度。3. Prefill 必须单独优化SXPL 的 32 Token chunk 需要串行提交流形状态。这导致它在 512 Token 时的 Prefill 为 45.83ms，而 Transformer 为 2.26ms。我建议探索一种新的执行方式：chunk 内 Token 编码并行。chunk 内局部信息聚合并行。chunk 之间仍然保留因果状态提交。将重复的几何计算提前缓存。尽可能减少每个 chunk 的状态搬运。这不会改变模型的因果规则，也不需要跳步或稀疏化。不过必须先证明数学上与原始顺序计算等价，再测试数值误差。五、第五阶段：修复 OASP 的分组风险这件事我认为值得单独列出来。报告里的 OASP：平均组大小 16。最大组大小平均值 84.125。这意味着有些重叠组非常大。虽然 Gate A 已经证明节点身份没有整体坍缩，但身份没有坍缩不等于语义没有混合。建议做一个专门的组大小实验：方案允许的组大小当前方案不限制实验 A最大 8实验 B最大 16实验 C最大 32比较：语言 CE。结构 OOD。节点身份区分度。共享计算量。端到端延迟。不要直接把组大小改成 8 就认为会更好。需要确认更小的组是否会损害共享收益。六、第六阶段：长程记忆与 2K 检索当前 2K Needle 严格命中率为 0%。但模型的状态敏感性随着距离增加而上升：距离状态敏感性64 Token0.038256 Token0.0571024</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t xml:space="preserve"> Token0.1182048 Token0.189这说明状态并不是完全不受远距离信息影响，但目前还不能证明它能可靠地保留和检索信息。我建议分三级训练和测试：64 Token 内实体检索。256–512 Token 跨段落检索。1024–2048 Token 远距离检索。每一级都采用独立实体、随机位置、随机干扰项和 OOD 测试。尤其需要测试：同一实体不同属性。同一实体不同时期的属性。多个实体相似名称。关系信息被大量无关文本包围。同一事实重复出现但内容冲突。如果 64 Token 检索都不能稳定成功，就不应该直接投入大量预算训练 2K 检索。七、最后才进入 20 亿 Token 扩训P2：规模扩展当前主模型已经训练约 1.3 亿 Token，但我不建议简单地从 P3 直接接着训练到 20 亿。应该先建立一个新的训练检查点：SXPL4D_v0.2_fixed它应该包含：修复后的训练循环。独立任务采样。结构监督实际生效。生成问题得到初步解决。训练与推理状态一致性通过。数据桶供应量重新核算。然后再进入大规模训练。数据池方面目前训练池约 14.13 亿 Token，离 20 亿还差约 5.87 亿。但不要简单把所有数据都扩充 5.87 亿。优先补充：中文逻辑数学。其他语言逻辑数学。中文长篇书籍。真实多语言结构关系。高质量自然科学文本。同时严格控制每个物理桶的隐含 epoch。八、我建议采用的实际执行顺序下面是我会交给自动化 Agent 的任务顺序。每一步都要有独立产物和通过标准。SXPL-4D 修复路线图P0-1：审计训练循环最高优先级审计 use_cons、AST 标签、Loss 归一化和梯度路径。保存原始代码快照。P0-2：修复 AST / CONS 共存建立独立任务子集，运行单元测试、梯度检查和 1–2M Token AST-only 实验。P0-3：生成诊断复现 P2/P3 复读，逐 Token 对比 teacher-forcing 与自回归状态，定位漂移位置。P1-1：结构能力训练运行 AST + CONS 3–10M Token 受控实验，验证六项 OOD 能力。P1-2：性能优化先 profiling 反向 GEMM，再优化 OASP、AST、FCPE 和 Prefill。P1-3：长程检索64 → 256 → 512 → 1024 → 2048 Token 逐级验收。P2：建立 v0.2 正式模型所有 P0 项通过后，才建立新的主训练检查点。P2：扩展到 20 亿 Token补齐数据池，控制重复率，正式启动长程训练。九、每一阶段必须保留的验收数据我建议所有 Agent 统一使用一套实验记录格式，避免再次出现训练跑完了，但最后发现监督没有真正进入计算图的情况。类别必须记录训练正确性Loss、梯度范数、非零梯度参数数结构能力AST Top1、OOD EM、F1生成质量重复率、唯一 Token 比、人工评分状态传播状态范数、状态漂移、节点覆盖速度FWD、BWD、GEMM、Kernel 时间内存VRAM 峰值、常驻内存、临时缓冲数据实际 Token、桶占比、重复次数复现性Seed、代码版本、权重 Hash、配置 Hash每个实验还要有三个明确状态：PASS：所有预定指标通过。FAIL：明确失败并保留结果。INVALID：实验过程有缺陷，结果不能用于判断模型能力。不能把 INVALID 当成 PASS，也不能简单地删除失败实验。我的最终建议：现在先做哪三件事？我会把资源集中在下面三件事，而不是同时让多个 Agent 修改模型：第一：修复 AST/CONS 的 batch 标签挤占问题。 这是已经找到明确根因的真实 Bug。第二：定位自回归复读的根因。 这决定 SXPL 能不能从一个训练指标漂亮的原型变成真正能使用的语言模型。第三：对反向 GEMM 做细粒度 Profiling。 这是目前最明确的训练速度瓶颈。还有一个重要判断：目前不建议改动 SXPL 的核心几何结构、512 节点总量、768 状态宽度或 128 活跃节点配置。先把已有架构的训练路径修正确，再判断哪些结构本身需要改进。我希望下一版 SXPL-4D 的变化是：结构监督真正生效，生成不再复读，性能有可重复改善。 这三个结果出来之后，才值得把它正式推进到 20 亿 Token。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>思考了 9s﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>我建议保留上一版的整体路线和核心架构，不推翻 SXPL-4D，也不引入复杂的新子系统。我们只做一次针对性增强：用少量成熟、可验证的前沿方法，分别解决监督失效、生成复读、结构学习不足、长程状态漂移和反向传播慢这五个痛点。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>我想把优化原则定为：
+不增加不必要的模型规模：优先改训练机制、状态更新和算子执行。
+不改变核心几何结构：512 节点、768 状态宽度、128 活跃节点先保持不变。
+不靠跳步和稀疏化换速度：优化真实计算路径。
+每项新技术都必须对应一个明确痛点，并有单独消融实验。
+一次只引入少数变量：先证明有效，再组合，不把新技术堆成复杂系统。
+我会优先考虑三类技术：自适应多任务梯度平衡、训练—生成一致性约束，以及面向硬件的算子融合与重计算策略。它们比再造一套新架构更适合当前阶段。
+一、我建议新增的四项优化
+我筛选后，认为真正值得引入的不是十几种新技术，而是下面四项。它们都能嵌入现有 SXPL-4D，不需要推翻架构。
+新增技术总览
+1. 冲突感知梯度平衡﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>优先引入﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>解决 LM、AST、CONS 相互干扰的问题。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>2. 短程自回归一致性训练﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>优先引入﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>解决 Teacher-forcing 与真实生成之间的状态偏移。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>3. Surprise-aware 状态保持门﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>小规模实验﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>借鉴 Titans/MIRAS 的记忆机制，改善长程状态保持。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>4. 选择性重计算与 GEMM 调优﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>优先引入﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>改善反向传播、临时显存和算子执行效率。
+1. 冲突感知梯度平衡：解决多任务训练互相破坏
+这是我最希望新增的训练技术。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>目前我们有五种训练目标：﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>L=L_{LM}+\alpha L_{AST}+\beta L_{CONS}+\gamma L_{REC}+\delta L_{STABLE}﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>问题是，即使每项 Loss 都正常计算，也不代表它们对模型参数的更新方向一致。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>举例：
+LM 希望节点保留语言上下文。
+AST 希望节点突出实体和关系。
+CONS 希望相似语义的状态靠近。
+STABLE 希望状态变化受到约束。
+这些目标可能互相冲突。
+新方案：Conflict-aware Gradient Balancing
+借鉴 PCGrad 一类的梯度投影方法，但不把完整的多任务优化算法搬进来。PCGrad 的核心是检测任务梯度冲突，只在冲突时调整梯度方向。
+arxiv.org</w:r><w:r><w:rPr><w:u/></w:rPr></w:r>
+<w:p><w:pPr><w:pBdr/><w:ind/><w:jc w:val="left"/></w:pPr><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t xml:space="preserve"> +1﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>定义两个任务梯度：﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>g_i=\nabla_\theta L_i,\qquadg_j=\nabla_\theta L_j﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>计算余弦相似度：﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>c_{ij}=\frac{g_i^\top g_j}{\|g_i\|\|g_j\|+\epsilon}﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>当：﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>c_{ij}<0﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>说明两个任务在当前参数空间发生冲突。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>对冲突梯度做投影：﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>g_i'=g_i-\frac{g_i^\top g_j}{\|g_j\|^2+\epsilon}g_j﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>这样不是让所有任务都互相限制，而是只修正真正冲突的方向。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>针对 SXPL 的简化实现：
+只对共享 SXPL 主干参数检查梯度冲突。
+LM 始终保留最高优先级。
+AST 和 CONS 冲突时才执行投影。
+STABLE 不参与普通任务之间的优先级竞争，继续作为约束项。
+不需要每一步都做完整梯度投影，先每 16 个优化步进行一次诊断。
+注意：要真正投影独立任务梯度，需要额外计算或保存任务梯度，存在时间和显存成本。因此先用小规模实验验证收益，不要直接在每一步开启。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>另外，2026 年的 Dual-Balancing 工作也提供了损失尺度与梯度幅值双重平衡的思路。我们可以先采用简单的梯度范数监控，只有在发现明显不平衡时才增加动态缩放。ScienceDirect +1﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>我认为这项技术能够解决一个非常关键的问题：让模型在学习语言时，不再无意中破坏结构能力。
+2. 短程自回归一致性训练：解决复读和状态漂移
+这是第二个最重要的新增技术。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>目前 SXPL 的训练主要依赖 Teacher-forcing：﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>x_1,x_2,\ldots,x_t\rightarrow S_t﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>训练时模型始终得到真实 Token。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>但是推理时：﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>\hat x_1,\hat x_2,\ldots,\hat x_t\rightarrow \hat S_t﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>输入逐渐变成模型自己生成的 Token。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>两条路径会产生分布偏移。
+新方案：Short Rollout State Consistency
+不采用复杂的强化学习，也不直接使用长序列自我生成训练。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>只增加一个短程自由运行分支：﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>训练分支﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>真实 Token 路径﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>Teacher-forcing → 真实状态﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>自由生成路径﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>自回归生成 8–16 Token → 状态﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>一致性约束﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>比较两条路径的状态和预测分布。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>增加一个轻量损失：﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>L_{state}=\frac{\|Norm(S^{TF})-Norm(S^{AR})\|_2^2}{N}﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>再加预测分布一致性：
+L_{pred}
+D_{KL}\left(P_{TF}\parallel P_{AR}\right)﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>组合：﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>L_{rollout}=\lambda_sL_{state}+\lambda_pL_{pred}﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>这里有一个细节：不能要求自由生成路径与真实路径完全一致，因为模型生成的 Token 本来就可能不同。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>因此我建议：
+状态一致性只约束稳定的结构状态分量。
+预测一致性使用温度缩放后的软分布。
+自由生成路径的 CE 仍然使用真实目标 Token。
+不对整个历史状态强行做逐元素复制。
+训练安排：﻿</w:r><w:r><w:rPr><w:u/></w:rPr></w:r>
+<w:tbl><w:tblPr><w:tblW w:w="0" w:type="dxa"/><w:tblBorders><w:top w:val="single"/><w:left w:val="single"/><w:bottom w:val="single"/><w:right w:val="single"/><w:insideH w:val="single"/><w:insideV w:val="single"/></w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar/></w:tblPr><w:tblGrid><w:gridCol w:w="900"/><w:gridCol w:w="900"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>阶段
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>自由生成长度
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>初期
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>4 Token
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>中期
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>8 Token
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>稳定后
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>16 Token
+这是一种短程 rollout consistency 训练，不需要直接引入完整 DAgger 或强化学习流程。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>它的目的不是强迫模型永远生成与教师相同的内容，而是让模型在自己生成的输入条件下仍然保持稳定。
+3. Surprise-aware 状态保持门：解决长程记忆衰减
+这一项来自 Titans 与 MIRAS 的研究方向。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>Titans 在 NeurIPS 2025 正式发表，提出通过 surprise 驱动的记忆更新，使模型根据新信息的重要程度决定记忆写入和保持。MIRAS 则把记忆结构、更新目标和遗忘机制统一起来研究。proceedings.neurips.cc</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t xml:space="preserve"> +2﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>我们不需要照搬 Titans 的神经记忆模块。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>因为 SXPL 已经有自己的节点状态和折叠曲面。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>我建议直接改进现有状态更新：﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>原本：﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>S_{t+1}=S_t+\Delta S_t﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>改成：
+S_{t+1}
+g_{keep}\odot S_t+g_{write}\odot\Delta S_t﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>其中：﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>g_{write}=\sigma(a_1u_t+a_2v_t+b_1)g_{keep}=\sigma(b_2-c_1d_t)
+：当前输入的惊讶度。
+：新信息程度。
+：状态漂移或上下文变化程度。
+直觉上：
+普通信息不需要大幅改写已有状态。
+新的重要信息应该更容易写入。
+上下文突然变化时，应该允许部分旧状态衰减。
+重要的历史信息不应该因为后续无关 Token 而快速消失。
+这里有一个重要限制：不能简单地让高 surprise 永远对应高写入量。 噪声、异常符号和无意义 Token 也可能很意外。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>所以还要结合结构有效性：﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>g_{write}=\sigma(a_1u_t+a_2v_t+a_3r_t+b)﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>其中 是关系有效性或任务相关性。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>这个门控只增加少量参数，优先复用现有节点特征计算。
+实验方式
+先不动所有节点，只在一部分节点上测试：
+基础状态更新。
+Surprise-aware 状态更新。
+Surprise-aware + 结构相关性。
+重点检查 64、256、512、1024、2048 Token 的 Needle 检索表现。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>如果长程检索没有改善，就不保留这个模块。
+4. 选择性重计算与 GEMM 调优：解决速度和显存
+这里我建议采用两个互补方向。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>第一：Selective Rematerialization﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>不是把所有中间激活全部重新计算，而是选择性保留昂贵的矩阵乘法结果，重算便宜的逐元素中间值。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>例如：﻿</w:r><w:r><w:rPr><w:u/></w:rPr></w:r>
+<w:tbl><w:tblPr><w:tblW w:w="0" w:type="dxa"/><w:tblBorders><w:top w:val="single"/><w:left w:val="single"/><w:bottom w:val="single"/><w:right w:val="single"/><w:insideH w:val="single"/><w:insideV w:val="single"/></w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar/></w:tblPr><w:tblGrid><w:gridCol w:w="900"/><w:gridCol w:w="900"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>操作
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>建议
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>大型 GEMM 输出
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>优先保留
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>Rational 分母中间值
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>测试重算
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>激活函数中间值
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>优先考虑重算
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>简单归一化中间值
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>测试重算
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>OASP 分组索引
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>保留
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>大型节点状态
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>按显存预算保留
+重计算是用额外计算换显存，不能保证速度提升。ROCm 的性能指南也强调要根据实际计算量和保存激活的大小选择重计算边界，而不是全模型统一开启。rocm.github.io</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t xml:space="preserve"> +1﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>第二：GEMM 形状专属调优﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>我们当前主要瓶颈是反向 GEMM，而不是 BLAPO。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>因此我建议：
+对每种矩阵形状记录 MFMA/WMMA 可用性。
+用 rocBLAS / hipBLASLt 进行形状调优。
+对 Rational SXPL 的矩阵乘法尝试融合输出 epilogue。
+对 OASP 使用固定分桶和预分配缓冲区。
+对小型逐元素操作考虑融合，对大型 GEMM 保留独立调用。
+AMD 的 ROCm 优化资料明确提供了 GEMM 分块、数据复用、双缓冲及 MFMA/WMMA 等路径；官方也提供了 hipBLASLt 的 GEMM 调优实践。AMD ROCm™ Optimization Guide 1.0.0 documentation +2﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>不要把 CUDA 专用实现写成唯一实现。继续保留 CPU、HIP、CUDA 三个后端的统一算子接口。
+二、再对原来的方案做三项简化优化
+这三项不需要增加新架构，只是调整执行策略。
+A. 任务采样改成双层调度
+原先我们计划使用固定比例：﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>LM、AST、CONS、RECOVER。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>我建议改成：﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>第一层：任务最低保障﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>保证 AST、CONS 等重要任务不会长期得不到训练。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>第二层：基于验证表现的动态调整﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>每隔固定训练周期，根据独立验证集的变化调整任务比例。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>例如：
+AST OOD 不提升：增加 AST 采样。
+CONS 提升但 LM 退化：减少 CONS 权重。
+LM 稳定但长程检索失败：增加长程结构任务。
+某个任务已经达到目标：减少其训练占比。
+不要直接根据训练 Loss 决定任务比例，因为不同任务的 Loss 数值不能直接比较。
+B. OASP 改成有上限的重叠分组
+之前我们已经发现平均组大小约 16，但最大组平均值达到 84.125。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>这意味着一些组可能过度拥挤。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>我建议不增加复杂路由，而是加入简单的组大小限制：﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>2\leq |O_k|\leq16﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>如果一个组超过 16：
+按节点身份和结构特征分成多个子组。
+共享公共计算。
+保留节点私有残差。
+不强制语义相似度较低的节点共享全部计算。
+先测试最大组大小 8、16、32，16 只是候选基准，不是已经证明的最优值。
+C. AST 监督增加难度渐进机制
+不再一开始就让模型处理复杂多跳关系。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>建议：﻿</w:r><w:r><w:rPr><w:u/></w:rPr></w:r>
+<w:tbl><w:tblPr><w:tblW w:w="0" w:type="dxa"/><w:tblBorders><w:top w:val="single"/><w:left w:val="single"/><w:bottom w:val="single"/><w:right w:val="single"/><w:insideH w:val="single"/><w:insideV w:val="single"/></w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar/></w:tblPr><w:tblGrid><w:gridCol w:w="900"/><w:gridCol w:w="900"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>阶段
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>任务
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>L1
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>单实体、单属性
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>L2
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>两实体关系
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>L3
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>多关系组合
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>L4
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>冲突事实和时间变化
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>L5
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>长文本跨区域检索
+每一级都要有独立 OOD 集。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>只有前一级达到预设门槛，才提高下一阶段训练难度。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>这比同时混合所有复杂数据更容易定位问题。
+三、整合后的 SXPL-4D v0.2 方案
+现在把所有内容合并，保持原来架构不变。
+SXPL-4D v0.2
+保留原核心架构﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>训练机制增强 + 状态机制增强 + 执行优化﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>核心模型：不改
+512 个基础节点
+768 状态宽度
+128 活跃节点
+原有折叠曲面、AST、Rational SXPL、OASP、AGE训练系统：增强
+AST / CONS 独立任务子集
+冲突感知梯度平衡
+短程自回归一致性训练
+渐进式结构课程
+动态任务采样状态系统：小幅增强
+Surprise-aware Keep Gate
+Surprise-aware Write Gate
+状态漂移监测
+长程记忆逐级验证计算系统：优化
+反向 GEMM 形状调优
+选择性重计算
+OASP 固定分桶
+HIP 算子融合
+CPU / CUDA / HIP 统一接口
+四、实验顺序也要调整
+我建议把新增技术分成三个批次，避免变量太多。﻿</w:r><w:r><w:rPr><w:u/></w:rPr></w:r>
+<w:tbl><w:tblPr><w:tblW w:w="0" w:type="dxa"/><w:tblBorders><w:top w:val="single"/><w:left w:val="single"/><w:bottom w:val="single"/><w:right w:val="single"/><w:insideH w:val="single"/><w:insideV w:val="single"/></w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar/></w:tblPr><w:tblGrid><w:gridCol w:w="900"/><w:gridCol w:w="900"/><w:gridCol w:w="900"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>批次
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>实验
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>是否修改模型参数结构
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>E0
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>修复 AST / CONS 标签与梯度
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>否
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>E1
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>任务梯度冲突监控
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>否
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>E2
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>短程自回归一致性训练
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>否
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>E3
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>OASP 组大小限制
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>否
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>E4
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>Surprise-aware 状态门
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>少量
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>E5
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>GEMM 与重计算优化
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>否
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>E6
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>组合实验
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>视结果决定
+每次实验都保留：
+P2 原始权重。
+修复版权重。
+完整配置。
+固定 Seed。
+Token 预算。
+独立验证数据。
+性能记录。
+参数量和显存记录。
+尤其 E4 不应该和 E2 同时开始，因为否则我们无法判断生成改善究竟来自自回归训练，还是来自状态门控。
+五、我建议新增的验收目标
+这些是下一版的目标，不是已经取得的结果。﻿</w:r><w:r><w:rPr><w:u/></w:rPr></w:r>
+<w:tbl><w:tblPr><w:tblW w:w="0" w:type="dxa"/><w:tblBorders><w:top w:val="single"/><w:left w:val="single"/><w:bottom w:val="single"/><w:right w:val="single"/><w:insideH w:val="single"/><w:insideV w:val="single"/></w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar/></w:tblPr><w:tblGrid><w:gridCol w:w="900"/><w:gridCol w:w="900"/><w:gridCol w:w="900"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>指标
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>目前
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>v0.2 目标
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>AST 有效监督
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>0
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>100% 有效 AST batch
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>结构 OOD EM
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>0%
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>首先突破 0%，再逐级提高
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>2K Needle
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>0%
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>首先达到稳定非零
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>256 Token 重复率
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>采样 6.25%
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>低于 1%
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>训练吞吐
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>22,861 tok/s
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>第一轮争取提升 20%
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>OASP 端到端时间
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>229.82ms
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>不慢于无 OASP 基线
+<w:tc><w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>额外参数
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>44.203M
+<w:tcPr><w:tcW w:w="900" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:pBdr/><w:ind/></w:pPr><w:r><w:rPr><w:u w:color="auto"/></w:rPr><w:t>尽量控制在 +0.5% 以内
+速度提升 20% 是实验目标，不是这些优化已经能保证的收益。尤其反向 GEMM 的收益要看实际形状和硬件。
+六、最终执行优先级
+我会这样安排自动化 Agent：
+Agent A：训练正确性修复 AST/CONS、梯度检查、任务采样和 Loss 记录。禁止改模型架构。
+Agent B：生成稳定性建立 Teacher-forcing / 自回归对照，加入 4–8 Token 短程 rollout 实验。
+Agent C：性能独立进行反向 GEMM profiling、hipBLASLt 调优和 OASP 分组优化。
+Agent D：长程记忆研究只设计 Surprise-aware 状态门的小实验，不允许直接修改正式主分支。
+Agent A 是主线。B 和 C 可以并行做诊断，但在共享 GPU 上必须串行执行训练和大型性能测试，避免互相污染测量。
+我的最终判断
+这轮最值得引入的三个新思路是：
+PCGrad 式冲突处理：防止结构任务和语言任务互相伤害。
+短程自回归一致性：直接针对复读、状态漂移和训练推理不一致。
+Titans/MIRAS 启发的状态保持机制：改善长期信息写入、保持和遗忘。
+再加上选择性重计算和 HIP GEMM 调优，已经足够形成一次有实质意义的 v0.2 升级。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>我刻意没有引入 MoE、完整 Titans、复杂强化学习、额外注意力模块或新的大规模记忆网络。这些都会增加系统复杂度，也会让当前的根因验证变得困难。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>我建议正式冻结这份 SXPL-4D v0.2 优化方案：先 E0 修复，再 E1–E3 验证训练与生成，E4 单独验证状态门，E5 做性能优化，最后才组合和扩训。﻿</w:r><w:r><w:rPr><w:rFonts w:eastAsia="微软雅黑" w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:cs="微软雅黑"/><w:sz w:val="28"/><w:u w:color="auto"/></w:rPr><w:t>这样既保留了我们原来的设计方向，也让每一项新增技术都能回答一个明确的问题：它究竟让模型学得更好、记得更久，还是跑得更快？

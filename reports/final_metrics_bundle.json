@@ -1,0 +1,4686 @@
+{
+  "generated_at": "2027-01-01 11:20:51",
+  "ngram_baselines": {
+    "val_tokens_evaluated": 163840,
+    "uniform_ce_nats": 10.085809109330082,
+    "uniform_ppl": 23999.999999999985,
+    "unigram_ce_nats_from_train_est": 8.187754550357637,
+    "unigram_ppl": 3596.6371049704135,
+    "bigram_interp_ce_nats_from_train_est": 6.475502638739293,
+    "bigram_interp_ppl": 649.0453809873939
+  },
+  "master_status": {
+    "pid": 20276,
+    "started_at": "2027-01-01 08:05:07",
+    "state": "DONE_WITH_FAILURES",
+    "current_stage": null,
+    "stages_total": 11,
+    "stages_done": 11,
+    "stages": [
+      {
+        "name": "P5_base_100M",
+        "type": "train",
+        "model_kind": "baseline",
+        "role": "P5_BASE",
+        "desc": "P5 同数据同 Token 数基线（Transformer 44.81M，纯 BLAPO，warmup 纯 LM，100.04M Token） [实际校准超参: lr=0.004, min_lr_ratio=0.05, decay=cosine, warmup_steps=20]",
+        "B": 16,
+        "a": 4,
+        "seg_chunks": 16,
+        "bucket_persist": 4,
+        "stage_lw": "warmup",
+        "lr": 0.004,
+        "warmup_steps": 20,
+        "max_steps": 3052,
+        "allow_cons": 0,
+        "struct_mult": 1.0,
+        "val_every": 150,
+        "ckpt_every": 600,
+        "ref_tok_s": 110000,
+        "timeout_s": 5400,
+        "min_lr_ratio": 0.05,
+        "decay": "cosine",
+        "status": "DONE",
+        "out_dir": "K:\\SXPL4D\\runs\\P5_base_100M",
+        "start_time": "2027-01-01 08:05:07",
+        "pid": 18528,
+        "wall_s": 925.7,
+        "exit_code": 0,
+        "current_pid": null,
+        "tokens_trained": 100007936,
+        "val_curve": [
+          {
+            "step": 2100,
+            "val_lm_ce": 8.19535,
+            "val_lm_ce_w": 8.20294,
+            "val_ce_zh": 8.52299,
+            "val_ce_en": 7.87484,
+            "val_ce_other": 8.23504,
+            "val_ppl": 3624.07,
+            "ast_top1": -1
+          },
+          {
+            "step": 2250,
+            "val_lm_ce": 8.18584,
+            "val_lm_ce_w": 8.18141,
+            "val_ce_zh": 8.4656,
+            "val_ce_en": 7.89023,
+            "val_ce_other": 8.24164,
+            "val_ppl": 3589.74,
+            "ast_top1": -1
+          },
+          {
+            "step": 2400,
+            "val_lm_ce": 8.22658,
+            "val_lm_ce_w": 8.18966,
+            "val_ce_zh": 8.41967,
+            "val_ce_en": 7.97379,
+            "val_ce_other": 8.31387,
+            "val_ppl": 3739.02,
+            "ast_top1": -1
+          },
+          {
+            "step": 2550,
+            "val_lm_ce": 8.20302,
+            "val_lm_ce_w": 8.18033,
+            "val_ce_zh": 8.44187,
+            "val_ce_en": 7.92455,
+            "val_ce_other": 8.27676,
+            "val_ppl": 3651.97,
+            "ast_top1": -1
+          },
+          {
+            "step": 2700,
+            "val_lm_ce": 8.19296,
+            "val_lm_ce_w": 8.1761,
+            "val_ce_zh": 8.45992,
+            "val_ce_en": 7.89709,
+            "val_ce_other": 8.26,
+            "val_ppl": 3615.41,
+            "ast_top1": -1
+          },
+          {
+            "step": 2850,
+            "val_lm_ce": 8.19557,
+            "val_lm_ce_w": 8.17358,
+            "val_ce_zh": 8.43779,
+            "val_ce_en": 7.91474,
+            "val_ce_other": 8.26878,
+            "val_ppl": 3624.85,
+            "ast_top1": -1
+          },
+          {
+            "step": 3000,
+            "val_lm_ce": 8.21719,
+            "val_lm_ce_w": 8.18471,
+            "val_ce_zh": 8.42381,
+            "val_ce_en": 7.9601,
+            "val_ce_other": 8.29718,
+            "val_ppl": 3704.08,
+            "ast_top1": -1
+          },
+          {
+            "step": 3052,
+            "val_lm_ce": 8.19816,
+            "val_lm_ce_w": 8.17637,
+            "val_ce_zh": 8.43585,
+            "val_ce_en": 7.92209,
+            "val_ce_other": 8.2705,
+            "val_ppl": 3634.27,
+            "ast_top1": -1
+          }
+        ],
+        "end_time": "2027-01-01 08:20:33"
+      },
+      {
+        "name": "P2_sxpl_100M",
+        "type": "train",
+        "model_kind": "sxpl",
+        "role": "P2",
+        "desc": "正式 P2 基础语言预训练（SXPL-4D 44.20M，纯 BLAPO，warmup 纯 LM，100.04M Token，55/40/5 与 30/20/15/10/10/10/5 配比） [实际校准超参: lr=0.006, min_lr_ratio=0.05, decay=cosine, warmup_steps=20]",
+        "B": 64,
+        "a": 1,
+        "seg_chunks": 1,
+        "bucket_persist": 1,
+        "stage_lw": "warmup",
+        "lr": 0.006,
+        "warmup_steps": 20,
+        "max_steps": 3052,
+        "allow_cons": 0,
+        "struct_mult": 1.0,
+        "val_every": 150,
+        "ckpt_every": 300,
+        "ref_tok_s": 23000,
+        "timeout_s": 7200,
+        "min_lr_ratio": 0.05,
+        "decay": "cosine",
+        "status": "DONE",
+        "out_dir": "K:\\SXPL4D\\runs\\P2_sxpl_100M",
+        "start_time": "2027-01-01 08:20:33",
+        "pid": 6020,
+        "wall_s": 4546.3,
+        "exit_code": 0,
+        "current_pid": null,
+        "tokens_trained": 100007936,
+        "val_curve": [
+          {
+            "step": 2100,
+            "val_lm_ce": 6.35257,
+            "val_lm_ce_w": 6.36151,
+            "val_ce_zh": 6.63004,
+            "val_ce_en": 5.99814,
+            "val_ce_other": 6.46917,
+            "val_ppl": 573.966,
+            "ast_top1": 0.121212
+          },
+          {
+            "step": 2250,
+            "val_lm_ce": 6.31457,
+            "val_lm_ce_w": 6.30937,
+            "val_ce_zh": 6.51971,
+            "val_ce_en": 5.96547,
+            "val_ce_other": 6.48784,
+            "val_ppl": 552.564,
+            "ast_top1": 0.0932401
+          },
+          {
+            "step": 2400,
+            "val_lm_ce": 6.30324,
+            "val_lm_ce_w": 6.28435,
+            "val_ce_zh": 6.51195,
+            "val_ce_en": 5.95164,
+            "val_ce_other": 6.47595,
+            "val_ppl": 546.341,
+            "ast_top1": 0.118881
+          },
+          {
+            "step": 2550,
+            "val_lm_ce": 6.26552,
+            "val_lm_ce_w": 6.25604,
+            "val_ce_zh": 6.47872,
+            "val_ce_en": 5.89886,
+            "val_ce_other": 6.44942,
+            "val_ppl": 526.113,
+            "ast_top1": 0.111888
+          },
+          {
+            "step": 2700,
+            "val_lm_ce": 6.25214,
+            "val_lm_ce_w": 6.23657,
+            "val_ce_zh": 6.44907,
+            "val_ce_en": 5.88679,
+            "val_ce_other": 6.44868,
+            "val_ppl": 519.121,
+            "ast_top1": 0.11655
+          },
+          {
+            "step": 2850,
+            "val_lm_ce": 6.23491,
+            "val_lm_ce_w": 6.22337,
+            "val_ce_zh": 6.43589,
+            "val_ce_en": 5.87213,
+            "val_ce_other": 6.42541,
+            "val_ppl": 510.253,
+            "ast_top1": 0.109557
+          },
+          {
+            "step": 3000,
+            "val_lm_ce": 6.22085,
+            "val_lm_ce_w": 6.2109,
+            "val_ce_zh": 6.42077,
+            "val_ce_en": 5.86579,
+            "val_ce_other": 6.40456,
+            "val_ppl": 503.132,
+            "ast_top1": 0.114219
+          },
+          {
+            "step": 3052,
+            "val_lm_ce": 6.21659,
+            "val_lm_ce_w": 6.21028,
+            "val_ce_zh": 6.41734,
+            "val_ce_en": 5.8576,
+            "val_ce_other": 6.40352,
+            "val_ppl": 500.994,
+            "ast_top1": 0.130536
+          }
+        ],
+        "end_time": "2027-01-01 09:36:19"
+      },
+      {
+        "name": "Eval_P2_100M",
+        "type": "eval_group",
+        "role": "EVAL",
+        "depends_on": "P2_sxpl_100M",
+        "desc": "P2 100M 检查点的 Gate A/B/C/D、CPU/HIP 一致性、严格 OOD、2K needle、推理速度与 OOD 开环评测",
+        "subprocs": [
+          {
+            "exe": "sxpl_eval.exe",
+            "kind": "eval",
+            "timeout_s": 5400,
+            "log": "eval_P2_100M.log",
+            "args": [
+              "model_kind",
+              "sxpl",
+              "ckpt",
+              "K:\\SXPL4D\\runs\\P2_sxpl_100M\\ckpt\\final.sxw",
+              "out_json",
+              "K:\\SXPL4D\\runs\\P2_sxpl_100M\\eval\\gates_P2_100M.json",
+              "tag",
+              "P2_100M",
+              "val_batches",
+              20,
+              "ood_cap_per_cell",
+              24,
+              "ood_gen_per_ability",
+              20,
+              "ood_gen_max_new",
+              40,
+              "run_cpu_parity",
+              1,
+              "cpu_parity_nch",
+              1
+            ]
+          },
+          {
+            "exe": "sxpl_infer.exe",
+            "kind": "infer",
+            "log": "speed_P2_100M.log",
+            "args": [
+              "model_kind",
+              "sxpl",
+              "mode",
+              "speed",
+              "ckpt",
+              "K:\\SXPL4D\\runs\\P2_sxpl_100M\\ckpt\\final.sxw",
+              "speed_steps",
+              25,
+              "out_json",
+              "K:\\SXPL4D\\runs\\P2_sxpl_100M\\eval\\speed_P2_100M.json"
+            ]
+          },
+          {
+            "exe": "sxpl_infer.exe",
+            "kind": "infer",
+            "log": "infer_ood_P2_100M.log",
+            "args": [
+              "model_kind",
+              "sxpl",
+              "mode",
+              "batch_jsonl",
+              "ckpt",
+              "K:\\SXPL4D\\runs\\P2_sxpl_100M\\ckpt\\final.sxw",
+              "input_jsonl",
+              "K:\\SXPL4D\\data\\structured_gen\\ood_eval_prompts_fixed.jsonl",
+              "out_jsonl",
+              "K:\\SXPL4D\\runs\\P2_sxpl_100M\\eval/ood_pred_P2_100M.jsonl",
+              "max_new",
+              40,
+              "temp",
+              0,
+              "top_k",
+              1,
+              "stop_tok",
+              14
+            ],
+            "score_cmd": [
+              "K:\\SXPL4D\\scripts\\score_ood_needle.py",
+              "ood",
+              "K:\\SXPL4D\\runs\\P2_sxpl_100M\\eval/ood_pred_P2_100M.jsonl",
+              "K:\\SXPL4D\\runs\\P2_sxpl_100M\\eval/ood_score_P2_100M.json",
+              "P2_100M"
+            ]
+          },
+          {
+            "exe": "sxpl_infer.exe",
+            "kind": "infer",
+            "log": "infer_needle_P2_100M.log",
+            "args": [
+              "model_kind",
+              "sxpl",
+              "mode",
+              "batch_jsonl",
+              "ckpt",
+              "K:\\SXPL4D\\runs\\P2_sxpl_100M\\ckpt\\final.sxw",
+              "input_jsonl",
+              "K:\\SXPL4D\\data\\structured_gen\\needle_2k_prompts.jsonl",
+              "out_jsonl",
+              "K:\\SXPL4D\\runs\\P2_sxpl_100M\\eval/needle_pred_P2_100M.jsonl",
+              "max_new",
+              24,
+              "temp",
+              0,
+              "top_k",
+              1,
+              "stop_tok",
+              14
+            ],
+            "score_cmd": [
+              "K:\\SXPL4D\\scripts\\score_ood_needle.py",
+              "needle",
+              "K:\\SXPL4D\\runs\\P2_sxpl_100M\\eval/needle_pred_P2_100M.jsonl",
+              "K:\\SXPL4D\\runs\\P2_sxpl_100M\\eval/needle_score_P2_100M.json",
+              "P2_100M"
+            ]
+          }
+        ],
+        "status": "FAILED",
+        "out_dir": "",
+        "start_time": "2027-01-01 09:36:19",
+        "current_pid": null,
+        "wall_s": 33.1,
+        "end_time": "2027-01-01 09:36:52"
+      },
+      {
+        "name": "Eval_Base_100M",
+        "type": "eval_group",
+        "role": "EVAL",
+        "depends_on": "P5_base_100M",
+        "desc": "P5 基线 100M 检查点的验证 PPL、Gate B/speed 与相同 OOD/needle prompt 开环对比",
+        "subprocs": [
+          {
+            "exe": "sxpl_eval.exe",
+            "kind": "eval",
+            "timeout_s": 1800,
+            "log": "eval_Base_100M.log",
+            "args": [
+              "model_kind",
+              "baseline",
+              "ckpt",
+              "K:\\SXPL4D\\runs\\P5_base_100M\\ckpt\\final.sxw",
+              "out_json",
+              "K:\\SXPL4D\\runs\\P5_base_100M\\eval\\gates_Base_100M.json",
+              "tag",
+              "Base_100M",
+              "val_batches",
+              20,
+              "run_cpu_parity",
+              0,
+              "skip_speed_bench",
+              1
+            ]
+          },
+          {
+            "exe": "sxpl_infer.exe",
+            "kind": "infer",
+            "log": "speed_Base_100M.log",
+            "args": [
+              "model_kind",
+              "baseline",
+              "mode",
+              "speed",
+              "ckpt",
+              "K:\\SXPL4D\\runs\\P5_base_100M\\ckpt\\final.sxw",
+              "speed_steps",
+              25,
+              "out_json",
+              "K:\\SXPL4D\\runs\\P5_base_100M\\eval\\speed_Base_100M.json"
+            ]
+          },
+          {
+            "exe": "sxpl_infer.exe",
+            "kind": "infer",
+            "log": "infer_ood_Base_100M.log",
+            "args": [
+              "model_kind",
+              "baseline",
+              "mode",
+              "batch_jsonl",
+              "ckpt",
+              "K:\\SXPL4D\\runs\\P5_base_100M\\ckpt\\final.sxw",
+              "input_jsonl",
+              "K:\\SXPL4D\\data\\structured_gen\\ood_eval_prompts_fixed.jsonl",
+              "out_jsonl",
+              "K:\\SXPL4D\\runs\\P5_base_100M\\eval/ood_pred_Base_100M.jsonl",
+              "max_new",
+              40,
+              "temp",
+              0,
+              "top_k",
+              1,
+              "stop_tok",
+              14
+            ],
+            "score_cmd": [
+              "K:\\SXPL4D\\scripts\\score_ood_needle.py",
+              "ood",
+              "K:\\SXPL4D\\runs\\P5_base_100M\\eval/ood_pred_Base_100M.jsonl",
+              "K:\\SXPL4D\\runs\\P5_base_100M\\eval/ood_score_Base_100M.json",
+              "Base_100M"
+            ]
+          },
+          {
+            "exe": "sxpl_infer.exe",
+            "kind": "infer",
+            "log": "infer_needle_Base_100M.log",
+            "args": [
+              "model_kind",
+              "baseline",
+              "mode",
+              "batch_jsonl",
+              "ckpt",
+              "K:\\SXPL4D\\runs\\P5_base_100M\\ckpt\\final.sxw",
+              "input_jsonl",
+              "K:\\SXPL4D\\data\\structured_gen\\needle_2k_prompts.jsonl",
+              "out_jsonl",
+              "K:\\SXPL4D\\runs\\P5_base_100M\\eval/needle_pred_Base_100M.jsonl",
+              "max_new",
+              24,
+              "temp",
+              0,
+              "top_k",
+              1,
+              "stop_tok",
+              14
+            ],
+            "score_cmd": [
+              "K:\\SXPL4D\\scripts\\score_ood_needle.py",
+              "needle",
+              "K:\\SXPL4D\\runs\\P5_base_100M\\eval/needle_pred_Base_100M.jsonl",
+              "K:\\SXPL4D\\runs\\P5_base_100M\\eval/needle_score_Base_100M.json",
+              "Base_100M"
+            ]
+          }
+        ],
+        "status": "FAILED",
+        "out_dir": "",
+        "start_time": "2027-01-01 09:36:52",
+        "current_pid": null,
+        "wall_s": 15.1,
+        "end_time": "2027-01-01 09:37:07"
+      },
+      {
+        "name": "RegMix_struct2pct",
+        "type": "train",
+        "model_kind": "sxpl",
+        "role": "REGMIX",
+        "desc": "RegMix 配比消融（共同 P2-100M 起点、全新 BLAPO、joint 权重、同 seed）：2% 目标结构化质量份额（其余 6 类相对比例不变），14.75M Token [实际校准超参: lr=0.003, min_lr_ratio=0.1, decay=cosine, warmup_steps=20]",
+        "B": 64,
+        "a": 1,
+        "seg_chunks": 1,
+        "bucket_persist": 1,
+        "stage_lw": "joint",
+        "lr": 0.003,
+        "warmup_steps": 20,
+        "max_steps": 450,
+        "allow_cons": 1,
+        "struct_mult": 0.387755,
+        "val_every": 150,
+        "ckpt_every": 450,
+        "init_sxw": "K:\\SXPL4D\\runs\\P2_sxpl_100M\\ckpt\\final.sxw",
+        "ref_tok_s": 23000,
+        "timeout_s": 3600,
+        "depends_on": "P2_sxpl_100M",
+        "min_lr_ratio": 0.1,
+        "decay": "cosine",
+        "status": "DONE",
+        "out_dir": "K:\\SXPL4D\\runs\\RegMix_struct2pct",
+        "start_time": "2027-01-01 09:37:07",
+        "pid": 20672,
+        "wall_s": 685.2,
+        "exit_code": 0,
+        "current_pid": null,
+        "tokens_trained": 14745600,
+        "val_curve": [
+          {
+            "step": 150,
+            "val_lm_ce": 6.38379,
+            "val_lm_ce_w": 6.38728,
+            "val_ce_zh": 6.66683,
+            "val_ce_en": 6.031,
+            "val_ce_other": 6.49397,
+            "val_ppl": 592.167,
+            "ast_top1": 0.0582751
+          },
+          {
+            "step": 300,
+            "val_lm_ce": 6.2291,
+            "val_lm_ce_w": 6.22532,
+            "val_ce_zh": 6.50517,
+            "val_ce_en": 5.90591,
+            "val_ce_other": 6.31565,
+            "val_ppl": 507.297,
+            "ast_top1": 0.118881
+          },
+          {
+            "step": 450,
+            "val_lm_ce": 6.21081,
+            "val_lm_ce_w": 6.18947,
+            "val_ce_zh": 6.45316,
+            "val_ce_en": 5.84699,
+            "val_ce_other": 6.36688,
+            "val_ppl": 498.103,
+            "ast_top1": 0.114219
+          },
+          {
+            "step": 450,
+            "val_lm_ce": 6.21081,
+            "val_lm_ce_w": 6.18947,
+            "val_ce_zh": 6.45316,
+            "val_ce_en": 5.84699,
+            "val_ce_other": 6.36688,
+            "val_ppl": 498.103,
+            "ast_top1": 0.114219
+          }
+        ],
+        "end_time": "2027-01-01 09:48:33"
+      },
+      {
+        "name": "RegMix_struct5pct",
+        "type": "train",
+        "model_kind": "sxpl",
+        "role": "REGMIX",
+        "desc": "RegMix 配比消融（共同 P2-100M 起点、全新 BLAPO、joint 权重、同 seed）：5% 基准结构化质量份额（用户指定初始配比），14.75M Token [实际校准超参: lr=0.003, min_lr_ratio=0.1, decay=cosine, warmup_steps=20]",
+        "B": 64,
+        "a": 1,
+        "seg_chunks": 1,
+        "bucket_persist": 1,
+        "stage_lw": "joint",
+        "lr": 0.003,
+        "warmup_steps": 20,
+        "max_steps": 450,
+        "allow_cons": 1,
+        "struct_mult": 1.0,
+        "val_every": 150,
+        "ckpt_every": 450,
+        "init_sxw": "K:\\SXPL4D\\runs\\P2_sxpl_100M\\ckpt\\final.sxw",
+        "ref_tok_s": 23000,
+        "timeout_s": 3600,
+        "depends_on": "P2_sxpl_100M",
+        "min_lr_ratio": 0.1,
+        "decay": "cosine",
+        "status": "DONE",
+        "out_dir": "K:\\SXPL4D\\runs\\RegMix_struct5pct",
+        "start_time": "2027-01-01 09:48:33",
+        "pid": 19960,
+        "wall_s": 685.1,
+        "exit_code": 0,
+        "current_pid": null,
+        "tokens_trained": 14745600,
+        "val_curve": [
+          {
+            "step": 150,
+            "val_lm_ce": 6.43854,
+            "val_lm_ce_w": 6.47503,
+            "val_ce_zh": 6.69634,
+            "val_ce_en": 6.16553,
+            "val_ce_other": 6.49057,
+            "val_ppl": 625.491,
+            "ast_top1": 0.142191
+          },
+          {
+            "step": 300,
+            "val_lm_ce": 6.25273,
+            "val_lm_ce_w": 6.24844,
+            "val_ce_zh": 6.45824,
+            "val_ce_en": 5.91908,
+            "val_ce_other": 6.41024,
+            "val_ppl": 519.429,
+            "ast_top1": 0.128205
+          },
+          {
+            "step": 450,
+            "val_lm_ce": 6.19327,
+            "val_lm_ce_w": 6.19555,
+            "val_ce_zh": 6.42786,
+            "val_ce_en": 5.84467,
+            "val_ce_other": 6.34081,
+            "val_ppl": 489.446,
+            "ast_top1": 0.135198
+          },
+          {
+            "step": 450,
+            "val_lm_ce": 6.19327,
+            "val_lm_ce_w": 6.19555,
+            "val_ce_zh": 6.42786,
+            "val_ce_en": 5.84467,
+            "val_ce_other": 6.34081,
+            "val_ppl": 489.446,
+            "ast_top1": 0.135198
+          }
+        ],
+        "end_time": "2027-01-01 09:59:58"
+      },
+      {
+        "name": "RegMix_struct10pct",
+        "type": "train",
+        "model_kind": "sxpl",
+        "role": "REGMIX",
+        "desc": "RegMix 配比消融（共同 P2-100M 起点、全新 BLAPO、joint 权重、同 seed）：10% 目标结构化质量份额（其余 6 类相对比例不变），14.75M Token [实际校准超参: lr=0.003, min_lr_ratio=0.1, decay=cosine, warmup_steps=20]",
+        "B": 64,
+        "a": 1,
+        "seg_chunks": 1,
+        "bucket_persist": 1,
+        "stage_lw": "joint",
+        "lr": 0.003,
+        "warmup_steps": 20,
+        "max_steps": 450,
+        "allow_cons": 1,
+        "struct_mult": 2.111111,
+        "val_every": 150,
+        "ckpt_every": 450,
+        "init_sxw": "K:\\SXPL4D\\runs\\P2_sxpl_100M\\ckpt\\final.sxw",
+        "ref_tok_s": 23000,
+        "timeout_s": 3600,
+        "depends_on": "P2_sxpl_100M",
+        "min_lr_ratio": 0.1,
+        "decay": "cosine",
+        "status": "DONE",
+        "out_dir": "K:\\SXPL4D\\runs\\RegMix_struct10pct",
+        "start_time": "2027-01-01 09:59:58",
+        "pid": 18792,
+        "wall_s": 685.1,
+        "exit_code": 0,
+        "current_pid": null,
+        "tokens_trained": 14745600,
+        "val_curve": [
+          {
+            "step": 150,
+            "val_lm_ce": 6.34063,
+            "val_lm_ce_w": 6.40352,
+            "val_ce_zh": 6.68325,
+            "val_ce_en": 6.01285,
+            "val_ce_other": 6.37474,
+            "val_ppl": 567.153,
+            "ast_top1": 0.118881
+          },
+          {
+            "step": 300,
+            "val_lm_ce": 6.22186,
+            "val_lm_ce_w": 6.24756,
+            "val_ce_zh": 6.45622,
+            "val_ce_en": 5.87316,
+            "val_ce_other": 6.36967,
+            "val_ppl": 503.638,
+            "ast_top1": 0.0932401
+          },
+          {
+            "step": 450,
+            "val_lm_ce": 6.1904,
+            "val_lm_ce_w": 6.20785,
+            "val_ce_zh": 6.40479,
+            "val_ce_en": 5.85189,
+            "val_ce_other": 6.34514,
+            "val_ppl": 488.041,
+            "ast_top1": 0.102564
+          },
+          {
+            "step": 450,
+            "val_lm_ce": 6.1904,
+            "val_lm_ce_w": 6.20784,
+            "val_ce_zh": 6.40479,
+            "val_ce_en": 5.85189,
+            "val_ce_other": 6.34514,
+            "val_ppl": 488.041,
+            "ast_top1": 0.102564
+          }
+        ],
+        "end_time": "2027-01-01 10:11:23"
+      },
+      {
+        "name": "Eval_RegMix_arms",
+        "type": "eval_group",
+        "role": "EVAL",
+        "depends_on": [
+          "RegMix_struct2pct",
+          "RegMix_struct5pct",
+          "RegMix_struct10pct"
+        ],
+        "desc": "RegMix 三臂（2%/5%/10% 结构化份额）在同一固定 OOD prompt 集上的开环能力对比",
+        "subprocs": [
+          {
+            "exe": "sxpl_infer.exe",
+            "kind": "infer",
+            "log": "infer_ood_RegMix_struct2pct.log",
+            "args": [
+              "model_kind",
+              "sxpl",
+              "mode",
+              "batch_jsonl",
+              "ckpt",
+              "K:\\SXPL4D\\runs\\RegMix_struct2pct\\ckpt\\final.sxw",
+              "input_jsonl",
+              "K:\\SXPL4D\\data\\structured_gen\\ood_eval_prompts_fixed.jsonl",
+              "out_jsonl",
+              "K:\\SXPL4D\\runs\\RegMix_struct2pct\\eval\\ood_pred_RegMix_struct2pct.jsonl",
+              "max_new",
+              40,
+              "temp",
+              0,
+              "top_k",
+              1,
+              "stop_tok",
+              14
+            ],
+            "score_cmd": [
+              "K:\\SXPL4D\\scripts\\score_ood_needle.py",
+              "ood",
+              "K:\\SXPL4D\\runs\\RegMix_struct2pct\\eval\\ood_pred_RegMix_struct2pct.jsonl",
+              "K:\\SXPL4D\\runs\\RegMix_struct2pct\\eval\\ood_score_RegMix_struct2pct.json",
+              "RegMix_struct2pct"
+            ]
+          },
+          {
+            "exe": "sxpl_infer.exe",
+            "kind": "infer",
+            "log": "infer_ood_RegMix_struct5pct.log",
+            "args": [
+              "model_kind",
+              "sxpl",
+              "mode",
+              "batch_jsonl",
+              "ckpt",
+              "K:\\SXPL4D\\runs\\RegMix_struct5pct\\ckpt\\final.sxw",
+              "input_jsonl",
+              "K:\\SXPL4D\\data\\structured_gen\\ood_eval_prompts_fixed.jsonl",
+              "out_jsonl",
+              "K:\\SXPL4D\\runs\\RegMix_struct5pct\\eval\\ood_pred_RegMix_struct5pct.jsonl",
+              "max_new",
+              40,
+              "temp",
+              0,
+              "top_k",
+              1,
+              "stop_tok",
+              14
+            ],
+            "score_cmd": [
+              "K:\\SXPL4D\\scripts\\score_ood_needle.py",
+              "ood",
+              "K:\\SXPL4D\\runs\\RegMix_struct5pct\\eval\\ood_pred_RegMix_struct5pct.jsonl",
+              "K:\\SXPL4D\\runs\\RegMix_struct5pct\\eval\\ood_score_RegMix_struct5pct.json",
+              "RegMix_struct5pct"
+            ]
+          },
+          {
+            "exe": "sxpl_infer.exe",
+            "kind": "infer",
+            "log": "infer_ood_RegMix_struct10pct.log",
+            "args": [
+              "model_kind",
+              "sxpl",
+              "mode",
+              "batch_jsonl",
+              "ckpt",
+              "K:\\SXPL4D\\runs\\RegMix_struct10pct\\ckpt\\final.sxw",
+              "input_jsonl",
+              "K:\\SXPL4D\\data\\structured_gen\\ood_eval_prompts_fixed.jsonl",
+              "out_jsonl",
+              "K:\\SXPL4D\\runs\\RegMix_struct10pct\\eval\\ood_pred_RegMix_struct10pct.jsonl",
+              "max_new",
+              40,
+              "temp",
+              0,
+              "top_k",
+              1,
+              "stop_tok",
+              14
+            ],
+            "score_cmd": [
+              "K:\\SXPL4D\\scripts\\score_ood_needle.py",
+              "ood",
+              "K:\\SXPL4D\\runs\\RegMix_struct10pct\\eval\\ood_pred_RegMix_struct10pct.jsonl",
+              "K:\\SXPL4D\\runs\\RegMix_struct10pct\\eval\\ood_score_RegMix_struct10pct.json",
+              "RegMix_struct10pct"
+            ]
+          }
+        ],
+        "status": "DONE",
+        "out_dir": "",
+        "start_time": "2027-01-01 10:11:23",
+        "current_pid": null,
+        "wall_s": 72.3,
+        "end_time": "2027-01-01 10:12:35"
+      },
+      {
+        "name": "P3_sxpl_struct_30M",
+        "type": "train",
+        "model_kind": "sxpl",
+        "role": "P3",
+        "desc": "正式 P3 结构能力训练（在 P2-100M 基础上续训 BLAPO 状态，加入 AST/一致性/恢复辅助目标 joint，30.0M Token） [实际校准超参: lr=0.003, min_lr_ratio=0.05, decay=cosine, warmup_steps=20]",
+        "B": 64,
+        "a": 1,
+        "seg_chunks": 1,
+        "bucket_persist": 1,
+        "stage_lw": "joint",
+        "lr": 0.003,
+        "warmup_steps": 20,
+        "max_steps": 915,
+        "allow_cons": 1,
+        "struct_mult": 1.0,
+        "val_every": 75,
+        "ckpt_every": 150,
+        "init_sxw": "K:\\SXPL4D\\runs\\P2_sxpl_100M\\ckpt\\final.sxw",
+        "init_blapo_state": "K:\\SXPL4D\\runs\\P2_sxpl_100M\\ckpt\\final.blapo",
+        "ref_tok_s": 23000,
+        "timeout_s": 5400,
+        "depends_on": "P2_sxpl_100M",
+        "min_lr_ratio": 0.05,
+        "decay": "cosine",
+        "status": "DONE",
+        "out_dir": "K:\\SXPL4D\\runs\\P3_sxpl_struct_30M",
+        "start_time": "2027-01-01 10:12:35",
+        "pid": 16144,
+        "wall_s": 1435.4,
+        "exit_code": 0,
+        "current_pid": null,
+        "tokens_trained": 29982720,
+        "val_curve": [
+          {
+            "step": 450,
+            "val_lm_ce": 6.2399,
+            "val_lm_ce_w": 6.23858,
+            "val_ce_zh": 6.48098,
+            "val_ce_en": 5.87733,
+            "val_ce_other": 6.39583,
+            "val_ppl": 512.806,
+            "ast_top1": 0.0722611
+          },
+          {
+            "step": 525,
+            "val_lm_ce": 6.23516,
+            "val_lm_ce_w": 6.27213,
+            "val_ce_zh": 6.51318,
+            "val_ce_en": 5.90338,
+            "val_ce_other": 6.32865,
+            "val_ppl": 510.385,
+            "ast_top1": 0.0932401
+          },
+          {
+            "step": 600,
+            "val_lm_ce": 6.18135,
+            "val_lm_ce_w": 6.19224,
+            "val_ce_zh": 6.43395,
+            "val_ce_en": 5.83445,
+            "val_ce_other": 6.31174,
+            "val_ppl": 483.645,
+            "ast_top1": 0.102564
+          },
+          {
+            "step": 675,
+            "val_lm_ce": 6.16368,
+            "val_lm_ce_w": 6.1768,
+            "val_ce_zh": 6.41169,
+            "val_ce_en": 5.83155,
+            "val_ce_other": 6.28322,
+            "val_ppl": 475.171,
+            "ast_top1": 0.102564
+          },
+          {
+            "step": 750,
+            "val_lm_ce": 6.14835,
+            "val_lm_ce_w": 6.16226,
+            "val_ce_zh": 6.39506,
+            "val_ce_en": 5.80785,
+            "val_ce_other": 6.27738,
+            "val_ppl": 467.943,
+            "ast_top1": 0.0979021
+          },
+          {
+            "step": 825,
+            "val_lm_ce": 6.15006,
+            "val_lm_ce_w": 6.15531,
+            "val_ce_zh": 6.38566,
+            "val_ce_en": 5.8002,
+            "val_ce_other": 6.29799,
+            "val_ppl": 468.748,
+            "ast_top1": 0.0909091
+          },
+          {
+            "step": 900,
+            "val_lm_ce": 6.14771,
+            "val_lm_ce_w": 6.15045,
+            "val_ce_zh": 6.37874,
+            "val_ce_en": 5.80166,
+            "val_ce_other": 6.29574,
+            "val_ppl": 467.646,
+            "ast_top1": 0.0955711
+          },
+          {
+            "step": 915,
+            "val_lm_ce": 6.14464,
+            "val_lm_ce_w": 6.15186,
+            "val_ce_zh": 6.38042,
+            "val_ce_en": 5.79991,
+            "val_ce_other": 6.28728,
+            "val_ppl": 466.214,
+            "ast_top1": 0.0909091
+          }
+        ],
+        "end_time": "2027-01-01 10:36:30"
+      },
+      {
+        "name": "Eval_P3_final",
+        "type": "eval_group",
+        "role": "EVAL",
+        "depends_on": "P3_sxpl_struct_30M",
+        "desc": "P3 结构训练后终验：Gate A/B/C/D、CPU/HIP parity、OOD 教师强制与 OOD/AGE 消融、开环 OOD、2K 检索、速度",
+        "subprocs": [
+          {
+            "exe": "sxpl_eval.exe",
+            "kind": "eval",
+            "timeout_s": 5400,
+            "log": "eval_P3_final.log",
+            "args": [
+              "model_kind",
+              "sxpl",
+              "ckpt",
+              "K:\\SXPL4D\\runs\\P3_sxpl_struct_30M\\ckpt\\final.sxw",
+              "out_json",
+              "K:\\SXPL4D\\runs\\P3_sxpl_struct_30M\\eval\\gates_P3_30M.json",
+              "tag",
+              "P3_30M",
+              "val_batches",
+              20,
+              "ood_cap_per_cell",
+              24,
+              "ood_gen_per_ability",
+              40,
+              "ood_gen_max_new",
+              40,
+              "run_cpu_parity",
+              1,
+              "cpu_parity_nch",
+              1
+            ]
+          },
+          {
+            "exe": "sxpl_infer.exe",
+            "kind": "infer",
+            "log": "speed_P3_final.log",
+            "args": [
+              "model_kind",
+              "sxpl",
+              "mode",
+              "speed",
+              "ckpt",
+              "K:\\SXPL4D\\runs\\P3_sxpl_struct_30M\\ckpt\\final.sxw",
+              "speed_steps",
+              30,
+              "out_json",
+              "K:\\SXPL4D\\runs\\P3_sxpl_struct_30M\\eval\\speed_P3_30M.json"
+            ]
+          },
+          {
+            "exe": "sxpl_infer.exe",
+            "kind": "infer",
+            "log": "infer_ood_P3_30M.log",
+            "args": [
+              "model_kind",
+              "sxpl",
+              "mode",
+              "batch_jsonl",
+              "ckpt",
+              "K:\\SXPL4D\\runs\\P3_sxpl_struct_30M\\ckpt\\final.sxw",
+              "input_jsonl",
+              "K:\\SXPL4D\\data\\structured_gen\\ood_eval_prompts_fixed.jsonl",
+              "out_jsonl",
+              "K:\\SXPL4D\\runs\\P3_sxpl_struct_30M\\eval/ood_pred_P3_30M.jsonl",
+              "max_new",
+              40,
+              "temp",
+              0,
+              "top_k",
+              1,
+              "stop_tok",
+              14
+            ],
+            "score_cmd": [
+              "K:\\SXPL4D\\scripts\\score_ood_needle.py",
+              "ood",
+              "K:\\SXPL4D\\runs\\P3_sxpl_struct_30M\\eval/ood_pred_P3_30M.jsonl",
+              "K:\\SXPL4D\\runs\\P3_sxpl_struct_30M\\eval/ood_score_P3_30M.json",
+              "P3_30M"
+            ]
+          },
+          {
+            "exe": "sxpl_infer.exe",
+            "kind": "infer",
+            "log": "infer_needle_P3_30M.log",
+            "args": [
+              "model_kind",
+              "sxpl",
+              "mode",
+              "batch_jsonl",
+              "ckpt",
+              "K:\\SXPL4D\\runs\\P3_sxpl_struct_30M\\ckpt\\final.sxw",
+              "input_jsonl",
+              "K:\\SXPL4D\\data\\structured_gen\\needle_2k_prompts.jsonl",
+              "out_jsonl",
+              "K:\\SXPL4D\\runs\\P3_sxpl_struct_30M\\eval/needle_pred_P3_30M.jsonl",
+              "max_new",
+              24,
+              "temp",
+              0,
+              "top_k",
+              1,
+              "stop_tok",
+              14
+            ],
+            "score_cmd": [
+              "K:\\SXPL4D\\scripts\\score_ood_needle.py",
+              "needle",
+              "K:\\SXPL4D\\runs\\P3_sxpl_struct_30M\\eval/needle_pred_P3_30M.jsonl",
+              "K:\\SXPL4D\\runs\\P3_sxpl_struct_30M\\eval/needle_score_P3_30M.json",
+              "P3_30M"
+            ]
+          }
+        ],
+        "status": "DONE",
+        "out_dir": "",
+        "start_time": "2027-01-01 10:36:30",
+        "current_pid": null,
+        "wall_s": 453.3,
+        "end_time": "2027-01-01 10:44:04"
+      },
+      {
+        "name": "P4_gates_microbench",
+        "type": "eval_group",
+        "role": "P4",
+        "desc": "P4 算子微基准与模块前反向耗时分解（test_model_gates + bench_wgrad 融合 vs 未融合 GEMM 基线）",
+        "subprocs": [
+          {
+            "exe": "test_model_gates.exe",
+            "kind": "bench",
+            "timeout_s": 900,
+            "log": "p4_test_model_gates.log",
+            "args": []
+          },
+          {
+            "exe": "bench_wgrad.exe",
+            "kind": "bench",
+            "timeout_s": 900,
+            "log": "p4_bench_wgrad.log",
+            "args": []
+          }
+        ],
+        "status": "DONE",
+        "out_dir": "",
+        "start_time": "2027-01-01 10:44:04",
+        "current_pid": null,
+        "wall_s": 9.0,
+        "end_time": "2027-01-01 10:44:13"
+      }
+    ],
+    "formal_token_accounting": {
+      "note": "正式阶段独立统计互不混加；20 亿 Token 是用户指定的目标混合配比规模，不是已训练 Token 数；诊断实验 Token 不计入正式预训练。",
+      "P2_sxpl_formal_pretrain_tokens": 100007936,
+      "P3_sxpl_structural_tokens": 29982720,
+      "P5_baseline_tokens": 100007936,
+      "RegMix_total_tokens": 44236800
+    },
+    "speed_alerts": [],
+    "train_live": {
+      "step": 915,
+      "max_steps": 915,
+      "run_tokens": 29982720,
+      "loss_lm_win": 5.71591,
+      "top1_lm": 0.133484,
+      "wall_tokens_per_s": 22714.1,
+      "blapo_ms": 1.9725,
+      "vram_used_gb": 8.59973,
+      "nan_skips": 0,
+      "elapsed_s": 1420.96,
+      "eta_s": 0,
+      "last_val_lm_ce": 6.14464,
+      "last_val_lm_ce_w": 6.15186,
+      "last_val_ce_zh": 6.38042,
+      "last_val_ce_en": 5.79991,
+      "last_val_ce_other": 6.28728,
+      "last_val_ppl": 466.214,
+      "last_val_top1": 0.122437,
+      "last_struct_ast_top1": 0.0909091
+    },
+    "failed_stages": [
+      "Eval_Base_100M",
+      "Eval_P2_100M"
+    ],
+    "updated_at": "2027-01-01 10:44:18",
+    "updated_epoch": 1798771458.8609834
+  },
+  "lr_sweeps": {
+    "v2": {
+      "B_lr001_const": {
+        "val_curve": [
+          {
+            "step": 100,
+            "val_lm_ce": 8.78166,
+            "val_top1": 0.0358582
+          },
+          {
+            "step": 200,
+            "val_lm_ce": 8.41639,
+            "val_top1": 0.0358704
+          },
+          {
+            "step": 300,
+            "val_lm_ce": 8.29592,
+            "val_top1": 0.0369324
+          }
+        ],
+        "last_train_lm": 8.13205,
+        "wall_tok_s_med": 113517,
+        "blapo_ms_med": 1.865
+      },
+      "B_lr002_cos": {
+        "val_curve": [
+          {
+            "step": 100,
+            "val_lm_ce": 8.42936,
+            "val_top1": 0.0405396
+          },
+          {
+            "step": 200,
+            "val_lm_ce": 8.29752,
+            "val_top1": 0.0374878
+          },
+          {
+            "step": 300,
+            "val_lm_ce": 8.26214,
+            "val_top1": 0.0383301
+          }
+        ],
+        "last_train_lm": 8.02849,
+        "wall_tok_s_med": 112965,
+        "blapo_ms_med": 1.913
+      },
+      "B_lr004_cos": {
+        "val_curve": [
+          {
+            "step": 100,
+            "val_lm_ce": 8.27652,
+            "val_top1": 0.0340393
+          },
+          {
+            "step": 200,
+            "val_lm_ce": 8.15767,
+            "val_top1": 0.0409058
+          },
+          {
+            "step": 300,
+            "val_lm_ce": 8.09895,
+            "val_top1": 0.0426514
+          }
+        ],
+        "last_train_lm": 7.81602,
+        "wall_tok_s_med": 113469,
+        "blapo_ms_med": 1.892
+      },
+      "B_lr008_cos005": {
+        "val_curve": [
+          {
+            "step": 100,
+            "val_lm_ce": 8.19915,
+            "val_top1": 0.0297913
+          },
+          {
+            "step": 200,
+            "val_lm_ce": 8.16029,
+            "val_top1": 0.0427856
+          },
+          {
+            "step": 300,
+            "val_lm_ce": 8.14363,
+            "val_top1": 0.0409302
+          }
+        ],
+        "last_train_lm": 7.87144,
+        "wall_tok_s_med": 113756,
+        "blapo_ms_med": 1.848
+      },
+      "S_lr003_cos": {
+        "val_curve": [
+          {
+            "step": 100,
+            "val_lm_ce": 8.26629,
+            "val_top1": 0.024646
+          },
+          {
+            "step": 200,
+            "val_lm_ce": 7.98089,
+            "val_top1": 0.0397095
+          },
+          {
+            "step": 300,
+            "val_lm_ce": 7.92485,
+            "val_top1": 0.0456055
+          }
+        ],
+        "last_train_lm": 7.56336,
+        "wall_tok_s_med": 23141.2,
+        "blapo_ms_med": 1.833
+      },
+      "S_lr006_cos005": {
+        "val_curve": [
+          {
+            "step": 100,
+            "val_lm_ce": 8.10354,
+            "val_top1": 0.0251221
+          },
+          {
+            "step": 200,
+            "val_lm_ce": 7.88523,
+            "val_top1": 0.0419739
+          },
+          {
+            "step": 300,
+            "val_lm_ce": 7.81215,
+            "val_top1": 0.0519653
+          }
+        ],
+        "last_train_lm": 7.42662,
+        "wall_tok_s_med": 23145.2,
+        "blapo_ms_med": 1.841
+      },
+      "S_lr015_cos": {
+        "val_curve": [
+          {
+            "step": 100,
+            "val_lm_ce": 8.12739,
+            "val_top1": 0.0261475
+          },
+          {
+            "step": 200,
+            "val_lm_ce": 7.89895,
+            "val_top1": 0.0404175
+          },
+          {
+            "step": 300,
+            "val_lm_ce": 7.82262,
+            "val_top1": 0.0481323
+          }
+        ],
+        "last_train_lm": 7.39802,
+        "wall_tok_s_med": 23216.2,
+        "blapo_ms_med": 1.816
+      }
+    },
+    "v3_refine": {
+      "B_refine_lr0.0040_600": {
+        "val_curve": [
+          {
+            "step": 100,
+            "val_lm_ce": 8.27859,
+            "val_top1": 0.0334229
+          },
+          {
+            "step": 200,
+            "val_lm_ce": 8.18956,
+            "val_top1": 0.0407654
+          },
+          {
+            "step": 300,
+            "val_lm_ce": 8.13133,
+            "val_top1": 0.0385071
+          },
+          {
+            "step": 400,
+            "val_lm_ce": 8.06842,
+            "val_top1": 0.0404297
+          },
+          {
+            "step": 500,
+            "val_lm_ce": 8.08332,
+            "val_top1": 0.0417297
+          },
+          {
+            "step": 600,
+            "val_lm_ce": 8.0751,
+            "val_top1": 0.0419556
+          }
+        ],
+        "last_train_lm": 8.05516,
+        "wall_tok_s_med": 113479,
+        "blapo_ms_med": 1.86
+      },
+      "B_refine_mid_lr0.00600_600": {
+        "val_curve": [
+          {
+            "step": 100,
+            "val_lm_ce": 8.26598,
+            "val_top1": 0.028363
+          },
+          {
+            "step": 200,
+            "val_lm_ce": 8.26495,
+            "val_top1": 0.0397461
+          },
+          {
+            "step": 300,
+            "val_lm_ce": 8.19356,
+            "val_top1": 0.0350464
+          },
+          {
+            "step": 400,
+            "val_lm_ce": 8.13972,
+            "val_top1": 0.0401672
+          },
+          {
+            "step": 500,
+            "val_lm_ce": 8.1416,
+            "val_top1": 0.0406555
+          },
+          {
+            "step": 600,
+            "val_lm_ce": 8.10845,
+            "val_top1": 0.0407776
+          }
+        ],
+        "last_train_lm": 8.06436,
+        "wall_tok_s_med": 111501,
+        "blapo_ms_med": 1.86
+      }
+    }
+  },
+  "runs": {
+    "P5_base_100M": {
+      "name": "P5_base_100M",
+      "role": "P5_BASE",
+      "dir_exists": true,
+      "done": {
+        "run": "P5_base_100M",
+        "done": true,
+        "steps_run": 3052,
+        "tokens_trained_total": 100007936,
+        "run_tokens": 100007936,
+        "final_sxw": "K:\\SXPL4D\\runs\\P5_base_100M/ckpt/final.sxw",
+        "nan_skips": 0,
+        "speed_alert_count": 0
+      },
+      "run_tokens_done": 100007936,
+      "nan_skips": 0,
+      "speed_alert_count": 0,
+      "n_train_log_rows": 205,
+      "last_step_logged": 3052,
+      "wall_tok_s_median": 113755,
+      "pure_tok_s_median": 446244,
+      "step_ms_median": 71.56,
+      "fwd_ms_median": 21.49,
+      "bwd_ms_median": 48.7,
+      "blapo_ms_median": 1.853,
+      "blapo_ms_max": 45.4393,
+      "vram_gb_max": 16.6244,
+      "loss_lm_win_first10_mean": 8.721,
+      "loss_lm_win_last10_mean": 8.1251,
+      "loss_ast_nonzero_count": 0,
+      "loss_ast_nonzero_mean": null,
+      "loss_cons_nonzero_count": 0,
+      "loss_cons_nonzero_vals": [],
+      "loss_recover_mean": 0.0,
+      "val_curve": [
+        {
+          "step": 150,
+          "val_lm_ce": 8.19559,
+          "val_lm_ce_w": 8.19955,
+          "val_ce_zh": 8.52714,
+          "val_ce_en": 7.86543,
+          "val_ce_other": 8.24157,
+          "val_ppl": 3624.94,
+          "val_top1": 0.0351746,
+          "ast_top1": -1
+        },
+        {
+          "step": 300,
+          "val_lm_ce": 8.2138,
+          "val_lm_ce_w": 8.18525,
+          "val_ce_zh": 8.42143,
+          "val_ce_en": 7.94747,
+          "val_ce_other": 8.30217,
+          "val_ppl": 3691.55,
+          "val_top1": 0.0359863,
+          "ast_top1": -1
+        },
+        {
+          "step": 450,
+          "val_lm_ce": 8.21153,
+          "val_lm_ce_w": 8.22569,
+          "val_ce_zh": 8.56251,
+          "val_ce_en": 7.87543,
+          "val_ce_other": 8.2468,
+          "val_ppl": 3683.18,
+          "val_top1": 0.0389771,
+          "ast_top1": -1
+        },
+        {
+          "step": 600,
+          "val_lm_ce": 8.35512,
+          "val_lm_ce_w": 8.27443,
+          "val_ce_zh": 8.43224,
+          "val_ce_en": 8.16447,
+          "val_ce_other": 8.47968,
+          "val_ppl": 4251.9,
+          "val_top1": 0.0329102,
+          "ast_top1": -1
+        },
+        {
+          "step": 750,
+          "val_lm_ce": 8.2122,
+          "val_lm_ce_w": 8.20073,
+          "val_ce_zh": 8.44961,
+          "val_ce_en": 7.95666,
+          "val_ce_other": 8.26425,
+          "val_ppl": 3685.65,
+          "val_top1": 0.0364075,
+          "ast_top1": -1
+        },
+        {
+          "step": 900,
+          "val_lm_ce": 8.35892,
+          "val_lm_ce_w": 8.25953,
+          "val_ce_zh": 8.3991,
+          "val_ce_en": 8.17503,
+          "val_ce_other": 8.50838,
+          "val_ppl": 4268.09,
+          "val_top1": 0.0325195,
+          "ast_top1": -1
+        },
+        {
+          "step": 1050,
+          "val_lm_ce": 8.23917,
+          "val_lm_ce_w": 8.30159,
+          "val_ce_zh": 8.7613,
+          "val_ce_en": 7.79816,
+          "val_ce_other": 8.23265,
+          "val_ppl": 3786.4,
+          "val_top1": 0.0322144,
+          "ast_top1": -1
+        },
+        {
+          "step": 1200,
+          "val_lm_ce": 8.34798,
+          "val_lm_ce_w": 8.26764,
+          "val_ce_zh": 8.42418,
+          "val_ce_en": 8.14664,
+          "val_ce_other": 8.484,
+          "val_ppl": 4221.63,
+          "val_top1": 0.0370422,
+          "ast_top1": -1
+        },
+        {
+          "step": 1350,
+          "val_lm_ce": 8.25327,
+          "val_lm_ce_w": 8.21818,
+          "val_ce_zh": 8.45689,
+          "val_ce_en": 7.99121,
+          "val_ce_other": 8.34079,
+          "val_ppl": 3840.15,
+          "val_top1": 0.0346252,
+          "ast_top1": -1
+        },
+        {
+          "step": 1500,
+          "val_lm_ce": 8.47954,
+          "val_lm_ce_w": 8.38232,
+          "val_ce_zh": 8.42964,
+          "val_ce_en": 8.37258,
+          "val_ce_other": 8.62927,
+          "val_ppl": 4815.22,
+          "val_top1": 0.0328186,
+          "ast_top1": -1
+        },
+        {
+          "step": 1650,
+          "val_lm_ce": 8.25877,
+          "val_lm_ce_w": 8.22956,
+          "val_ce_zh": 8.44185,
+          "val_ce_en": 8.03069,
+          "val_ce_other": 8.32993,
+          "val_ppl": 3861.35,
+          "val_top1": 0.0356018,
+          "ast_top1": -1
+        },
+        {
+          "step": 1800,
+          "val_lm_ce": 8.2896,
+          "val_lm_ce_w": 8.25626,
+          "val_ce_zh": 8.42753,
+          "val_ce_en": 8.09064,
+          "val_ce_other": 8.37032,
+          "val_ppl": 3982.23,
+          "val_top1": 0.0344666,
+          "ast_top1": -1
+        },
+        {
+          "step": 1950,
+          "val_lm_ce": 8.22427,
+          "val_lm_ce_w": 8.19804,
+          "val_ce_zh": 8.42354,
+          "val_ce_en": 7.97906,
+          "val_ce_other": 8.29867,
+          "val_ppl": 3730.4,
+          "val_top1": 0.0363342,
+          "ast_top1": -1
+        },
+        {
+          "step": 2100,
+          "val_lm_ce": 8.19535,
+          "val_lm_ce_w": 8.20294,
+          "val_ce_zh": 8.52299,
+          "val_ce_en": 7.87484,
+          "val_ce_other": 8.23504,
+          "val_ppl": 3624.07,
+          "val_top1": 0.0395081,
+          "ast_top1": -1
+        },
+        {
+          "step": 2250,
+          "val_lm_ce": 8.18584,
+          "val_lm_ce_w": 8.18141,
+          "val_ce_zh": 8.4656,
+          "val_ce_en": 7.89023,
+          "val_ce_other": 8.24164,
+          "val_ppl": 3589.74,
+          "val_top1": 0.0376648,
+          "ast_top1": -1
+        },
+        {
+          "step": 2400,
+          "val_lm_ce": 8.22658,
+          "val_lm_ce_w": 8.18966,
+          "val_ce_zh": 8.41967,
+          "val_ce_en": 7.97379,
+          "val_ce_other": 8.31387,
+          "val_ppl": 3739.02,
+          "val_top1": 0.0372314,
+          "ast_top1": -1
+        },
+        {
+          "step": 2550,
+          "val_lm_ce": 8.20302,
+          "val_lm_ce_w": 8.18033,
+          "val_ce_zh": 8.44187,
+          "val_ce_en": 7.92455,
+          "val_ce_other": 8.27676,
+          "val_ppl": 3651.97,
+          "val_top1": 0.0369446,
+          "ast_top1": -1
+        },
+        {
+          "step": 2700,
+          "val_lm_ce": 8.19296,
+          "val_lm_ce_w": 8.1761,
+          "val_ce_zh": 8.45992,
+          "val_ce_en": 7.89709,
+          "val_ce_other": 8.26,
+          "val_ppl": 3615.41,
+          "val_top1": 0.0394409,
+          "ast_top1": -1
+        },
+        {
+          "step": 2850,
+          "val_lm_ce": 8.19557,
+          "val_lm_ce_w": 8.17358,
+          "val_ce_zh": 8.43779,
+          "val_ce_en": 7.91474,
+          "val_ce_other": 8.26878,
+          "val_ppl": 3624.85,
+          "val_top1": 0.0388977,
+          "ast_top1": -1
+        },
+        {
+          "step": 3000,
+          "val_lm_ce": 8.21719,
+          "val_lm_ce_w": 8.18471,
+          "val_ce_zh": 8.42381,
+          "val_ce_en": 7.9601,
+          "val_ce_other": 8.29718,
+          "val_ppl": 3704.08,
+          "val_top1": 0.0383545,
+          "ast_top1": -1
+        },
+        {
+          "step": 3052,
+          "val_lm_ce": 8.19816,
+          "val_lm_ce_w": 8.17637,
+          "val_ce_zh": 8.43585,
+          "val_ce_en": 7.92209,
+          "val_ce_other": 8.2705,
+          "val_ppl": 3634.27,
+          "val_top1": 0.0386536,
+          "ast_top1": -1
+        }
+      ]
+    },
+    "P2_sxpl_100M": {
+      "name": "P2_sxpl_100M",
+      "role": "P2",
+      "dir_exists": true,
+      "done": {
+        "run": "P2_sxpl_100M",
+        "done": true,
+        "steps_run": 3052,
+        "tokens_trained_total": 100007936,
+        "run_tokens": 100007936,
+        "final_sxw": "K:\\SXPL4D\\runs\\P2_sxpl_100M/ckpt/final.sxw",
+        "nan_skips": 0,
+        "speed_alert_count": 0
+      },
+      "run_tokens_done": 100007936,
+      "nan_skips": 0,
+      "speed_alert_count": 0,
+      "n_train_log_rows": 205,
+      "last_step_logged": 3052,
+      "wall_tok_s_median": 22861.2,
+      "pure_tok_s_median": 22813.5,
+      "step_ms_median": 1434.31,
+      "fwd_ms_median": 373.6,
+      "bwd_ms_median": 1047.8,
+      "blapo_ms_median": 1.896,
+      "blapo_ms_max": 2.641,
+      "vram_gb_max": 8.59973,
+      "loss_lm_win_first10_mean": 8.5513,
+      "loss_lm_win_last10_mean": 6.1194,
+      "loss_ast_nonzero_count": 0,
+      "loss_ast_nonzero_mean": null,
+      "loss_cons_nonzero_count": 0,
+      "loss_cons_nonzero_vals": [],
+      "loss_recover_mean": 0.0,
+      "val_curve": [
+        {
+          "step": 150,
+          "val_lm_ce": 8.01939,
+          "val_lm_ce_w": 7.90424,
+          "val_ce_zh": 8.12469,
+          "val_ce_en": 7.75245,
+          "val_ce_other": 8.19606,
+          "val_ppl": 3039.32,
+          "val_top1": 0.0355896,
+          "ast_top1": 0.0839161
+        },
+        {
+          "step": 300,
+          "val_lm_ce": 7.89557,
+          "val_lm_ce_w": 7.78593,
+          "val_ce_zh": 8.0545,
+          "val_ce_en": 7.50835,
+          "val_ce_other": 8.14657,
+          "val_ppl": 2685.37,
+          "val_top1": 0.0452759,
+          "ast_top1": 0.160839
+        },
+        {
+          "step": 450,
+          "val_lm_ce": 7.61255,
+          "val_lm_ce_w": 7.52739,
+          "val_ce_zh": 7.8206,
+          "val_ce_en": 7.1833,
+          "val_ce_other": 7.86348,
+          "val_ppl": 2023.44,
+          "val_top1": 0.0517883,
+          "ast_top1": 0.151515
+        },
+        {
+          "step": 600,
+          "val_lm_ce": 7.347,
+          "val_lm_ce_w": 7.28567,
+          "val_ce_zh": 7.60205,
+          "val_ce_en": 6.88959,
+          "val_ce_other": 7.58581,
+          "val_ppl": 1551.54,
+          "val_top1": 0.0631592,
+          "ast_top1": 0.109557
+        },
+        {
+          "step": 750,
+          "val_lm_ce": 7.2951,
+          "val_lm_ce_w": 7.1657,
+          "val_ce_zh": 7.4104,
+          "val_ce_en": 6.89317,
+          "val_ce_other": 7.59819,
+          "val_ppl": 1473.06,
+          "val_top1": 0.0629333,
+          "ast_top1": 0.0885781
+        },
+        {
+          "step": 900,
+          "val_lm_ce": 7.12809,
+          "val_lm_ce_w": 6.97745,
+          "val_ce_zh": 7.26356,
+          "val_ce_en": 6.68226,
+          "val_ce_other": 7.4578,
+          "val_ppl": 1246.49,
+          "val_top1": 0.0705566,
+          "ast_top1": 0.0909091
+        },
+        {
+          "step": 1050,
+          "val_lm_ce": 6.95151,
+          "val_lm_ce_w": 6.86295,
+          "val_ce_zh": 7.16322,
+          "val_ce_en": 6.50442,
+          "val_ce_other": 7.21712,
+          "val_ppl": 1044.72,
+          "val_top1": 0.0798645,
+          "ast_top1": 0.109557
+        },
+        {
+          "step": 1200,
+          "val_lm_ce": 6.93067,
+          "val_lm_ce_w": 6.85658,
+          "val_ce_zh": 7.1531,
+          "val_ce_en": 6.52203,
+          "val_ce_other": 7.14867,
+          "val_ppl": 1023.18,
+          "val_top1": 0.0796997,
+          "ast_top1": 0.125874
+        },
+        {
+          "step": 1350,
+          "val_lm_ce": 6.80611,
+          "val_lm_ce_w": 6.7646,
+          "val_ce_zh": 6.99366,
+          "val_ce_en": 6.4236,
+          "val_ce_other": 7.02788,
+          "val_ppl": 903.353,
+          "val_top1": 0.0877747,
+          "ast_top1": 0.0652681
+        },
+        {
+          "step": 1500,
+          "val_lm_ce": 6.62526,
+          "val_lm_ce_w": 6.57518,
+          "val_ce_zh": 6.78221,
+          "val_ce_en": 6.2515,
+          "val_ce_other": 6.86448,
+          "val_ppl": 753.897,
+          "val_top1": 0.0961365,
+          "ast_top1": 0.111888
+        },
+        {
+          "step": 1650,
+          "val_lm_ce": 6.6269,
+          "val_lm_ce_w": 6.60016,
+          "val_ce_zh": 6.87137,
+          "val_ce_en": 6.24636,
+          "val_ce_other": 6.79788,
+          "val_ppl": 755.134,
+          "val_top1": 0.0983215,
+          "ast_top1": 0.0885781
+        },
+        {
+          "step": 1800,
+          "val_lm_ce": 6.52219,
+          "val_lm_ce_w": 6.49691,
+          "val_ce_zh": 6.71599,
+          "val_ce_en": 6.1702,
+          "val_ce_other": 6.70807,
+          "val_ppl": 680.066,
+          "val_top1": 0.101691,
+          "ast_top1": 0.130536
+        },
+        {
+          "step": 1950,
+          "val_lm_ce": 6.45591,
+          "val_lm_ce_w": 6.4313,
+          "val_ce_zh": 6.66587,
+          "val_ce_en": 6.09531,
+          "val_ce_other": 6.63655,
+          "val_ppl": 636.453,
+          "val_top1": 0.105121,
+          "ast_top1": 0.0792541
+        },
+        {
+          "step": 2100,
+          "val_lm_ce": 6.35257,
+          "val_lm_ce_w": 6.36151,
+          "val_ce_zh": 6.63004,
+          "val_ce_en": 5.99814,
+          "val_ce_other": 6.46917,
+          "val_ppl": 573.966,
+          "val_top1": 0.111395,
+          "ast_top1": 0.121212
+        },
+        {
+          "step": 2250,
+          "val_lm_ce": 6.31457,
+          "val_lm_ce_w": 6.30937,
+          "val_ce_zh": 6.51971,
+          "val_ce_en": 5.96547,
+          "val_ce_other": 6.48784,
+          "val_ppl": 552.564,
+          "val_top1": 0.116046,
+          "ast_top1": 0.0932401
+        },
+        {
+          "step": 2400,
+          "val_lm_ce": 6.30324,
+          "val_lm_ce_w": 6.28435,
+          "val_ce_zh": 6.51195,
+          "val_ce_en": 5.95164,
+          "val_ce_other": 6.47595,
+          "val_ppl": 546.341,
+          "val_top1": 0.114813,
+          "ast_top1": 0.118881
+        },
+        {
+          "step": 2550,
+          "val_lm_ce": 6.26552,
+          "val_lm_ce_w": 6.25604,
+          "val_ce_zh": 6.47872,
+          "val_ce_en": 5.89886,
+          "val_ce_other": 6.44942,
+          "val_ppl": 526.113,
+          "val_top1": 0.117328,
+          "ast_top1": 0.111888
+        },
+        {
+          "step": 2700,
+          "val_lm_ce": 6.25214,
+          "val_lm_ce_w": 6.23657,
+          "val_ce_zh": 6.44907,
+          "val_ce_en": 5.88679,
+          "val_ce_other": 6.44868,
+          "val_ppl": 519.121,
+          "val_top1": 0.118304,
+          "ast_top1": 0.11655
+        },
+        {
+          "step": 2850,
+          "val_lm_ce": 6.23491,
+          "val_lm_ce_w": 6.22337,
+          "val_ce_zh": 6.43589,
+          "val_ce_en": 5.87213,
+          "val_ce_other": 6.42541,
+          "val_ppl": 510.253,
+          "val_top1": 0.120313,
+          "ast_top1": 0.109557
+        },
+        {
+          "step": 3000,
+          "val_lm_ce": 6.22085,
+          "val_lm_ce_w": 6.2109,
+          "val_ce_zh": 6.42077,
+          "val_ce_en": 5.86579,
+          "val_ce_other": 6.40456,
+          "val_ppl": 503.132,
+          "val_top1": 0.119574,
+          "ast_top1": 0.114219
+        },
+        {
+          "step": 3052,
+          "val_lm_ce": 6.21659,
+          "val_lm_ce_w": 6.21028,
+          "val_ce_zh": 6.41734,
+          "val_ce_en": 5.8576,
+          "val_ce_other": 6.40352,
+          "val_ppl": 500.994,
+          "val_top1": 0.121118,
+          "ast_top1": 0.130536
+        }
+      ]
+    },
+    "RegMix_struct2pct": {
+      "name": "RegMix_struct2pct",
+      "role": "REGMIX",
+      "dir_exists": true,
+      "done": {
+        "run": "RegMix_struct2pct",
+        "done": true,
+        "steps_run": 450,
+        "tokens_trained_total": 14745600,
+        "run_tokens": 14745600,
+        "final_sxw": "K:\\SXPL4D\\runs\\RegMix_struct2pct/ckpt/final.sxw",
+        "nan_skips": 0,
+        "speed_alert_count": 0
+      },
+      "run_tokens_done": 14745600,
+      "nan_skips": 0,
+      "speed_alert_count": 0,
+      "n_train_log_rows": 31,
+      "last_step_logged": 450,
+      "wall_tok_s_median": 22664.5,
+      "pure_tok_s_median": 22747.7,
+      "step_ms_median": 1438.55,
+      "fwd_ms_median": 369.57,
+      "bwd_ms_median": 1057.22,
+      "blapo_ms_median": 1.927,
+      "blapo_ms_max": 2.8561,
+      "vram_gb_max": 8.59973,
+      "loss_lm_win_first10_mean": 6.4187,
+      "loss_lm_win_last10_mean": 6.2154,
+      "loss_ast_nonzero_count": 0,
+      "loss_ast_nonzero_mean": null,
+      "loss_cons_nonzero_count": 1,
+      "loss_cons_nonzero_vals": [
+        0.00024055
+      ],
+      "loss_recover_mean": 7.2132,
+      "val_curve": [
+        {
+          "step": 150,
+          "val_lm_ce": 6.38379,
+          "val_lm_ce_w": 6.38728,
+          "val_ce_zh": 6.66683,
+          "val_ce_en": 6.031,
+          "val_ce_other": 6.49397,
+          "val_ppl": 592.167,
+          "val_top1": 0.108917,
+          "ast_top1": 0.0582751
+        },
+        {
+          "step": 300,
+          "val_lm_ce": 6.2291,
+          "val_lm_ce_w": 6.22532,
+          "val_ce_zh": 6.50517,
+          "val_ce_en": 5.90591,
+          "val_ce_other": 6.31565,
+          "val_ppl": 507.297,
+          "val_top1": 0.116827,
+          "ast_top1": 0.118881
+        },
+        {
+          "step": 450,
+          "val_lm_ce": 6.21081,
+          "val_lm_ce_w": 6.18947,
+          "val_ce_zh": 6.45316,
+          "val_ce_en": 5.84699,
+          "val_ce_other": 6.36688,
+          "val_ppl": 498.103,
+          "val_top1": 0.1185,
+          "ast_top1": 0.114219
+        }
+      ]
+    },
+    "RegMix_struct5pct": {
+      "name": "RegMix_struct5pct",
+      "role": "REGMIX",
+      "dir_exists": true,
+      "done": {
+        "run": "RegMix_struct5pct",
+        "done": true,
+        "steps_run": 450,
+        "tokens_trained_total": 14745600,
+        "run_tokens": 14745600,
+        "final_sxw": "K:\\SXPL4D\\runs\\RegMix_struct5pct/ckpt/final.sxw",
+        "nan_skips": 0,
+        "speed_alert_count": 0
+      },
+      "run_tokens_done": 14745600,
+      "nan_skips": 0,
+      "speed_alert_count": 0,
+      "n_train_log_rows": 31,
+      "last_step_logged": 450,
+      "wall_tok_s_median": 22716.9,
+      "pure_tok_s_median": 22754.4,
+      "step_ms_median": 1438.15,
+      "fwd_ms_median": 369.17,
+      "bwd_ms_median": 1056.09,
+      "blapo_ms_median": 1.894,
+      "blapo_ms_max": 2.5055,
+      "vram_gb_max": 8.59973,
+      "loss_lm_win_first10_mean": 6.5785,
+      "loss_lm_win_last10_mean": 5.4129,
+      "loss_ast_nonzero_count": 0,
+      "loss_ast_nonzero_mean": null,
+      "loss_cons_nonzero_count": 2,
+      "loss_cons_nonzero_vals": [
+        0.0001743,
+        7.331e-05
+      ],
+      "loss_recover_mean": 7.2637,
+      "val_curve": [
+        {
+          "step": 150,
+          "val_lm_ce": 6.43854,
+          "val_lm_ce_w": 6.47503,
+          "val_ce_zh": 6.69634,
+          "val_ce_en": 6.16553,
+          "val_ce_other": 6.49057,
+          "val_ppl": 625.491,
+          "val_top1": 0.10675,
+          "ast_top1": 0.142191
+        },
+        {
+          "step": 300,
+          "val_lm_ce": 6.25273,
+          "val_lm_ce_w": 6.24844,
+          "val_ce_zh": 6.45824,
+          "val_ce_en": 5.91908,
+          "val_ce_other": 6.41024,
+          "val_ppl": 519.429,
+          "val_top1": 0.117236,
+          "ast_top1": 0.128205
+        },
+        {
+          "step": 450,
+          "val_lm_ce": 6.19327,
+          "val_lm_ce_w": 6.19555,
+          "val_ce_zh": 6.42786,
+          "val_ce_en": 5.84467,
+          "val_ce_other": 6.34081,
+          "val_ppl": 489.446,
+          "val_top1": 0.119666,
+          "ast_top1": 0.135198
+        }
+      ]
+    },
+    "RegMix_struct10pct": {
+      "name": "RegMix_struct10pct",
+      "role": "REGMIX",
+      "dir_exists": true,
+      "done": {
+        "run": "RegMix_struct10pct",
+        "done": true,
+        "steps_run": 450,
+        "tokens_trained_total": 14745600,
+        "run_tokens": 14745600,
+        "final_sxw": "K:\\SXPL4D\\runs\\RegMix_struct10pct/ckpt/final.sxw",
+        "nan_skips": 0,
+        "speed_alert_count": 0
+      },
+      "run_tokens_done": 14745600,
+      "nan_skips": 0,
+      "speed_alert_count": 0,
+      "n_train_log_rows": 31,
+      "last_step_logged": 450,
+      "wall_tok_s_median": 22715.4,
+      "pure_tok_s_median": 22755,
+      "step_ms_median": 1437.97,
+      "fwd_ms_median": 368.55,
+      "bwd_ms_median": 1056.4,
+      "blapo_ms_median": 1.908,
+      "blapo_ms_max": 2.2962,
+      "vram_gb_max": 8.59973,
+      "loss_lm_win_first10_mean": 6.6583,
+      "loss_lm_win_last10_mean": 5.688,
+      "loss_ast_nonzero_count": 0,
+      "loss_ast_nonzero_mean": null,
+      "loss_cons_nonzero_count": 5,
+      "loss_cons_nonzero_vals": [
+        0.00027549,
+        8.649e-05,
+        0.00046372,
+        0.00024208,
+        0.00028344
+      ],
+      "loss_recover_mean": 7.2764,
+      "val_curve": [
+        {
+          "step": 150,
+          "val_lm_ce": 6.34063,
+          "val_lm_ce_w": 6.40352,
+          "val_ce_zh": 6.68325,
+          "val_ce_en": 6.01285,
+          "val_ce_other": 6.37474,
+          "val_ppl": 567.153,
+          "val_top1": 0.109589,
+          "ast_top1": 0.118881
+        },
+        {
+          "step": 300,
+          "val_lm_ce": 6.22186,
+          "val_lm_ce_w": 6.24756,
+          "val_ce_zh": 6.45622,
+          "val_ce_en": 5.87316,
+          "val_ce_other": 6.36967,
+          "val_ppl": 503.638,
+          "val_top1": 0.11969,
+          "ast_top1": 0.0932401
+        },
+        {
+          "step": 450,
+          "val_lm_ce": 6.1904,
+          "val_lm_ce_w": 6.20784,
+          "val_ce_zh": 6.40479,
+          "val_ce_en": 5.85189,
+          "val_ce_other": 6.34514,
+          "val_ppl": 488.041,
+          "val_top1": 0.12149,
+          "ast_top1": 0.102564
+        }
+      ]
+    },
+    "P3_sxpl_struct_30M": {
+      "name": "P3_sxpl_struct_30M",
+      "role": "P3",
+      "dir_exists": true,
+      "done": {
+        "run": "P3_sxpl_struct_30M",
+        "done": true,
+        "steps_run": 915,
+        "tokens_trained_total": 29982720,
+        "run_tokens": 29982720,
+        "final_sxw": "K:\\SXPL4D\\runs\\P3_sxpl_struct_30M/ckpt/final.sxw",
+        "nan_skips": 0,
+        "speed_alert_count": 0
+      },
+      "run_tokens_done": 29982720,
+      "nan_skips": 0,
+      "speed_alert_count": 0,
+      "n_train_log_rows": 62,
+      "last_step_logged": 915,
+      "wall_tok_s_median": 22692.3,
+      "pure_tok_s_median": 22750.2,
+      "step_ms_median": 1438.34,
+      "fwd_ms_median": 369.48,
+      "bwd_ms_median": 1056.56,
+      "blapo_ms_median": 1.94,
+      "blapo_ms_max": 2.3637,
+      "vram_gb_max": 8.59973,
+      "loss_lm_win_first10_mean": 6.5482,
+      "loss_lm_win_last10_mean": 6.349,
+      "loss_ast_nonzero_count": 0,
+      "loss_ast_nonzero_mean": null,
+      "loss_cons_nonzero_count": 2,
+      "loss_cons_nonzero_vals": [
+        0.00018679,
+        9.077e-05
+      ],
+      "loss_recover_mean": 7.1452,
+      "val_curve": [
+        {
+          "step": 75,
+          "val_lm_ce": 6.37458,
+          "val_lm_ce_w": 6.35643,
+          "val_ce_zh": 6.58646,
+          "val_ce_en": 6.01069,
+          "val_ce_other": 6.55687,
+          "val_ppl": 586.742,
+          "val_top1": 0.106635,
+          "ast_top1": 0.13986
+        },
+        {
+          "step": 150,
+          "val_lm_ce": 6.33618,
+          "val_lm_ce_w": 6.37847,
+          "val_ce_zh": 6.61128,
+          "val_ce_en": 6.061,
+          "val_ce_other": 6.37556,
+          "val_ppl": 564.637,
+          "val_top1": 0.114581,
+          "ast_top1": 0.0815851
+        },
+        {
+          "step": 225,
+          "val_lm_ce": 6.34773,
+          "val_lm_ce_w": 6.36287,
+          "val_ce_zh": 6.6562,
+          "val_ce_en": 5.97431,
+          "val_ce_other": 6.45675,
+          "val_ppl": 571.195,
+          "val_top1": 0.110492,
+          "ast_top1": 0.104895
+        },
+        {
+          "step": 300,
+          "val_lm_ce": 6.38731,
+          "val_lm_ce_w": 6.37532,
+          "val_ce_zh": 6.59299,
+          "val_ce_en": 6.06309,
+          "val_ce_other": 6.53524,
+          "val_ppl": 594.257,
+          "val_top1": 0.103607,
+          "ast_top1": 0.0722611
+        },
+        {
+          "step": 375,
+          "val_lm_ce": 6.27345,
+          "val_lm_ce_w": 6.26951,
+          "val_ce_zh": 6.54074,
+          "val_ce_en": 5.91973,
+          "val_ce_other": 6.39805,
+          "val_ppl": 530.303,
+          "val_top1": 0.112671,
+          "ast_top1": 0.0839161
+        },
+        {
+          "step": 450,
+          "val_lm_ce": 6.2399,
+          "val_lm_ce_w": 6.23858,
+          "val_ce_zh": 6.48098,
+          "val_ce_en": 5.87733,
+          "val_ce_other": 6.39583,
+          "val_ppl": 512.806,
+          "val_top1": 0.116229,
+          "ast_top1": 0.0722611
+        },
+        {
+          "step": 525,
+          "val_lm_ce": 6.23516,
+          "val_lm_ce_w": 6.27213,
+          "val_ce_zh": 6.51318,
+          "val_ce_en": 5.90338,
+          "val_ce_other": 6.32865,
+          "val_ppl": 510.385,
+          "val_top1": 0.119397,
+          "ast_top1": 0.0932401
+        },
+        {
+          "step": 600,
+          "val_lm_ce": 6.18135,
+          "val_lm_ce_w": 6.19224,
+          "val_ce_zh": 6.43395,
+          "val_ce_en": 5.83445,
+          "val_ce_other": 6.31174,
+          "val_ppl": 483.645,
+          "val_top1": 0.119629,
+          "ast_top1": 0.102564
+        },
+        {
+          "step": 675,
+          "val_lm_ce": 6.16368,
+          "val_lm_ce_w": 6.1768,
+          "val_ce_zh": 6.41169,
+          "val_ce_en": 5.83155,
+          "val_ce_other": 6.28322,
+          "val_ppl": 475.171,
+          "val_top1": 0.12135,
+          "ast_top1": 0.102564
+        },
+        {
+          "step": 750,
+          "val_lm_ce": 6.14835,
+          "val_lm_ce_w": 6.16226,
+          "val_ce_zh": 6.39506,
+          "val_ce_en": 5.80785,
+          "val_ce_other": 6.27738,
+          "val_ppl": 467.943,
+          "val_top1": 0.122418,
+          "ast_top1": 0.0979021
+        },
+        {
+          "step": 825,
+          "val_lm_ce": 6.15006,
+          "val_lm_ce_w": 6.15531,
+          "val_ce_zh": 6.38566,
+          "val_ce_en": 5.8002,
+          "val_ce_other": 6.29799,
+          "val_ppl": 468.748,
+          "val_top1": 0.121906,
+          "ast_top1": 0.0909091
+        },
+        {
+          "step": 900,
+          "val_lm_ce": 6.14771,
+          "val_lm_ce_w": 6.15045,
+          "val_ce_zh": 6.37874,
+          "val_ce_en": 5.80166,
+          "val_ce_other": 6.29574,
+          "val_ppl": 467.646,
+          "val_top1": 0.122089,
+          "ast_top1": 0.0955711
+        },
+        {
+          "step": 915,
+          "val_lm_ce": 6.14464,
+          "val_lm_ce_w": 6.15186,
+          "val_ce_zh": 6.38042,
+          "val_ce_en": 5.79991,
+          "val_ce_other": 6.28728,
+          "val_ppl": 466.214,
+          "val_top1": 0.122437,
+          "ast_top1": 0.0909091
+        }
+      ]
+    }
+  },
+  "gates": {
+    "P2_100M": {
+      "meta": {
+        "tag": "P2_100M",
+        "ckpt": "K:\\SXPL4D\\runs\\P2_sxpl_100M\\ckpt\\final.sxw",
+        "model_kind": "sxpl",
+        "params": 44203377,
+        "param_budget": 64000000,
+        "param_budget_ok": true,
+        "N": 512,
+        "Ds": 768,
+        "A": 128,
+        "V": 24000,
+        "S": 32,
+        "BLAPO_version": 25261214,
+        "generated_unix": 1798771896
+      },
+      "val": {
+        "n_batches": 20,
+        "val_lm_ce": 6.21539,
+        "val_ppl": 500.391,
+        "val_top1": 0.126501,
+        "masked_recover_ce_15pct": 7.84301,
+        "masked_recover_top1_15pct": 0.0276914
+      },
+      "gate_a": {
+        "cross_node_std_mean": 0.00125011,
+        "unit_norm_err_mean": 0.000915981,
+        "min_den_rational_min": 0.752535,
+        "hard_group_max_size_mean": 82.5,
+        "hard_group_mean_size_mean": 16,
+        "embedding_sub384_participation_ratio": 121.79,
+        "embedding_top10_eig_share": 0.121133,
+        "noncollapse_pass": true
+      },
+      "gate_b": {
+        "token_by_token_bmm_count": 0,
+        "token_by_token_bmm_zero_pass": true,
+        "fixed_state_bytes_per_seq": 794112,
+        "reference_4layer_kv_cache_bytes_at_2k": 25165824,
+        "bmm_shape_histogram": {
+          "k0_M128_N32": 8,
+          "k0_M32_N128": 8,
+          "k1_M128_N768": 16,
+          "k1_M32_N768": 8,
+          "k2_M32_N1": 8,
+          "k2_M32_N768": 8
+        },
+        "note": "SXPL has token-node [B,32,128] and node-token [B,128,32] interactions for block-state aggregation and queries [B,32,128] token-to-node attention, NOT token x token self-attention. Zero KV cache."
+      },
+      "gate_c": {
+        "causal_future_perturb_max_abs_diff": 0,
+        "causal_argmax_unchanged_frac": 1,
+        "partial_chunk_no_commit_vs_full_max_abs_diff": 0,
+        "state_sensitivity_rel_frob": {
+          "dist_64_tok": 0.032156,
+          "dist_256_tok": 0.0452088,
+          "dist_1024_tok": 0.0897993,
+          "dist_2048_tok": 0.144749
+        },
+        "cross_chunk_grad_norm_last_chunk_only_loss": 83.6041,
+        "bptt_full_vs_tbptt_seg4_grad_cosine": 0.927514
+      },
+      "checkpoint_check": {
+        "sxw_roundtrip_max_abs_diff": 0,
+        "manifold_snapshot_json": "K:\\SXPL4D\\runs\\P2_sxpl_100M\\eval\\gates_P2_100M.json.manifold.json"
+      },
+      "cpu_hip_parity": {
+        "max_abs_logit_diff": 0.0625,
+        "mean_abs_logit_diff": 0.00175719,
+        "argmax_agreement_frac": 1
+      },
+      "gate_d_ablations": {
+        "oasp_operator_rows_shared": 256,
+        "oasp_operator_rows_baseline": 1024,
+        "oasp_rows_shared_from_run": 256,
+        "oasp_rows_off_from_run": 1024,
+        "oasp_fwd_bwd_step_ms_on": 226.807,
+        "oasp_fwd_bwd_step_ms_off": 219.054,
+        "age_fwd_bwd_step_ms_on": 226.074,
+        "age_fwd_bwd_step_ms_off": 239.629,
+        "age_active_turnover_per_chunk_on": 0.948909,
+        "age_active_turnover_per_chunk_off": 0,
+        "age_distinct_nodes_covered_over_64_chunks_on": 1,
+        "age_distinct_nodes_covered_over_64_chunks_off": 0.25,
+        "active_nodes_A": 128,
+        "total_nodes_N": 512
+      },
+      "ast_relation_7class": {
+        "val_top1": 0.080766,
+        "labeled_positions_per_8batches": 3459,
+        "class_ids_note": "0=实体关联,1=属性,2=因果,3=时间,4=条件,5=从属,6=矛盾"
+      },
+      "ood_teacher_forced": {
+        "overall": {
+          "answer_ce": 6.76088,
+          "answer_ppl": 863.397,
+          "answer_token_top1": 0.0776854,
+          "answer_seq_exact_match_teacher_forced": 0,
+          "n_answer_tokens": 15640,
+          "n_samples": 430
+        },
+        "by_ability": {
+          "time_change": {
+            "ce": 6.59253,
+            "token_top1": 0.0986701,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "compose_multi": {
+            "ce": 6.90896,
+            "token_top1": 0.0660451,
+            "seq_em_tf": 0,
+            "n_samples": 70
+          },
+          "conflict_detect": {
+            "ce": 6.73412,
+            "token_top1": 0.0746875,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "long_range_ref": {
+            "ce": 6.51793,
+            "token_top1": 0.107234,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "merge_facts": {
+            "ce": 6.82952,
+            "token_top1": 0.0801374,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "uncertain_missing": {
+            "ce": 6.81059,
+            "token_top1": 0.0593161,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          }
+        },
+        "by_source": {
+          "program": {
+            "ce": 6.93847,
+            "token_top1": 0.0600879,
+            "n_samples": 109
+          },
+          "natural_extract": {
+            "ce": 6.50624,
+            "token_top1": 0.0982515,
+            "n_samples": 67
+          },
+          "manual": {
+            "ce": 6.81442,
+            "token_top1": 0.0815806,
+            "n_samples": 86
+          },
+          "real_kg": {
+            "ce": 6.74298,
+            "token_top1": 0.0699898,
+            "n_samples": 168
+          }
+        },
+        "by_lang": {
+          "zh": {
+            "ce": 7.04913,
+            "token_top1": 0.0679832,
+            "n_samples": 144
+          },
+          "en": {
+            "ce": 6.41092,
+            "token_top1": 0.0971124,
+            "n_samples": 144
+          },
+          "other": {
+            "ce": 6.87995,
+            "token_top1": 0.059148,
+            "n_samples": 142
+          }
+        }
+      },
+      "ood_ablation_oasp_off": {
+        "overall": {
+          "answer_ce": 6.76211,
+          "answer_ppl": 864.466,
+          "answer_token_top1": 0.0782609,
+          "answer_seq_exact_match_teacher_forced": 0,
+          "n_answer_tokens": 15640,
+          "n_samples": 430
+        },
+        "by_ability": {
+          "time_change": {
+            "ce": 6.59196,
+            "token_top1": 0.100386,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "compose_multi": {
+            "ce": 6.90568,
+            "token_top1": 0.0675991,
+            "seq_em_tf": 0,
+            "n_samples": 70
+          },
+          "conflict_detect": {
+            "ce": 6.73699,
+            "token_top1": 0.0771875,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "long_range_ref": {
+            "ce": 6.52967,
+            "token_top1": 0.101277,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "merge_facts": {
+            "ce": 6.82684,
+            "token_top1": 0.0807098,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "uncertain_missing": {
+            "ce": 6.81599,
+            "token_top1": 0.0586183,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          }
+        },
+        "by_source": {
+          "program": {
+            "ce": 6.94502,
+            "token_top1": 0.061065,
+            "n_samples": 109
+          },
+          "natural_extract": {
+            "ce": 6.51298,
+            "token_top1": 0.0995004,
+            "n_samples": 67
+          },
+          "manual": {
+            "ce": 6.81281,
+            "token_top1": 0.0830147,
+            "n_samples": 86
+          },
+          "real_kg": {
+            "ce": 6.74295,
+            "token_top1": 0.0689725,
+            "n_samples": 168
+          }
+        },
+        "by_lang": {
+          "zh": {
+            "ce": 7.05073,
+            "token_top1": 0.0691162,
+            "n_samples": 144
+          },
+          "en": {
+            "ce": 6.41136,
+            "token_top1": 0.0977577,
+            "n_samples": 144
+          },
+          "other": {
+            "ce": 6.88201,
+            "token_top1": 0.0585351,
+            "n_samples": 142
+          }
+        }
+      },
+      "ood_ablation_age_off": {
+        "overall": {
+          "answer_ce": 6.783,
+          "answer_ppl": 882.709,
+          "answer_token_top1": 0.0779412,
+          "answer_seq_exact_match_teacher_forced": 0,
+          "n_answer_tokens": 15640,
+          "n_samples": 430
+        },
+        "by_ability": {
+          "time_change": {
+            "ce": 6.56787,
+            "token_top1": 0.105534,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "compose_multi": {
+            "ce": 6.90218,
+            "token_top1": 0.0687646,
+            "seq_em_tf": 0,
+            "n_samples": 70
+          },
+          "conflict_detect": {
+            "ce": 6.74158,
+            "token_top1": 0.0775,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "long_range_ref": {
+            "ce": 6.86142,
+            "token_top1": 0.0748936,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "merge_facts": {
+            "ce": 6.81787,
+            "token_top1": 0.0821408,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "uncertain_missing": {
+            "ce": 6.8225,
+            "token_top1": 0.0603629,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          }
+        },
+        "by_source": {
+          "program": {
+            "ce": 7.05087,
+            "token_top1": 0.0581339,
+            "n_samples": 109
+          },
+          "natural_extract": {
+            "ce": 6.5039,
+            "token_top1": 0.0978351,
+            "n_samples": 67
+          },
+          "manual": {
+            "ce": 6.80968,
+            "token_top1": 0.0849267,
+            "n_samples": 86
+          },
+          "real_kg": {
+            "ce": 6.77375,
+            "token_top1": 0.0675483,
+            "n_samples": 168
+          }
+        },
+        "by_lang": {
+          "zh": {
+            "ce": 7.05917,
+            "token_top1": 0.0683069,
+            "n_samples": 144
+          },
+          "en": {
+            "ce": 6.44982,
+            "token_top1": 0.0969511,
+            "n_samples": 144
+          },
+          "other": {
+            "ce": 6.89307,
+            "token_top1": 0.0600674,
+            "n_samples": 142
+          }
+        }
+      },
+      "ood_open_loop_greedy": {
+        "n_samples": 120,
+        "max_new_tokens": 40,
+        "em_norm_exact_match": 0,
+        "contains_answer_rate": 0,
+        "per_ability_em": {
+          "compose_multi": {
+            "em": 0,
+            "n": 20
+          },
+          "conflict_detect": {
+            "em": 0,
+            "n": 20
+          },
+          "long_range_ref": {
+            "em": 0,
+            "n": 20
+          },
+          "merge_facts": {
+            "em": 0,
+            "n": 20
+          },
+          "time_change": {
+            "em": 0,
+            "n": 20
+          },
+          "uncertain_missing": {
+            "em": 0,
+            "n": 20
+          }
+        }
+      }
+    },
+    "Base_100M": {
+      "meta": {
+        "tag": "Base_100M",
+        "ckpt": "K:\\SXPL4D\\runs\\P5_base_100M\\ckpt\\final.sxw",
+        "model_kind": "baseline",
+        "params": 44809728,
+        "param_budget": 64000000,
+        "param_budget_ok": true,
+        "N": 512,
+        "Ds": 768,
+        "A": 128,
+        "V": 24000,
+        "S": 32,
+        "BLAPO_version": 25261214,
+        "generated_unix": 1798771949
+      },
+      "val": {
+        "n_batches": 20,
+        "val_lm_ce": 8.19116,
+        "val_ppl": 3608.91,
+        "val_top1": 0.0391602,
+        "masked_recover_ce_15pct": -1,
+        "masked_recover_top1_15pct": -1
+      },
+      "gate_a": {
+        "cross_node_std_mean": 0,
+        "unit_norm_err_mean": 0,
+        "min_den_rational_min": -1,
+        "hard_group_max_size_mean": 0,
+        "hard_group_mean_size_mean": 0,
+        "embedding_sub384_participation_ratio": 333.608,
+        "embedding_top10_eig_share": 0.0575238,
+        "noncollapse_pass": true
+      },
+      "gate_b": {
+        "token_by_token_bmm_count": 48,
+        "token_by_token_bmm_zero_pass": true,
+        "fixed_state_bytes_per_seq": 0,
+        "reference_4layer_kv_cache_bytes_at_2k": 25165824,
+        "bmm_shape_histogram": {
+          "k0_M256_N256": 48,
+          "k1_M256_N64": 48
+        },
+        "note": "SXPL has token-node [B,32,128] and node-token [B,128,32] interactions for block-state aggregation and queries [B,32,128] token-to-node attention, NOT token x token self-attention. Zero KV cache."
+      },
+      "gate_c": null,
+      "checkpoint_check": null,
+      "cpu_hip_parity": null,
+      "gate_d_ablations": null,
+      "ast_relation_7class": null
+    },
+    "P3_30M": {
+      "meta": {
+        "tag": "P3_30M",
+        "ckpt": "K:\\SXPL4D\\runs\\P3_sxpl_struct_30M\\ckpt\\final.sxw",
+        "model_kind": "sxpl",
+        "params": 44203377,
+        "param_budget": 64000000,
+        "param_budget_ok": true,
+        "N": 512,
+        "Ds": 768,
+        "A": 128,
+        "V": 24000,
+        "S": 32,
+        "BLAPO_version": 25261214,
+        "generated_unix": 1798771384
+      },
+      "val": {
+        "n_batches": 20,
+        "val_lm_ce": 6.14465,
+        "val_ppl": 466.215,
+        "val_top1": 0.12887,
+        "masked_recover_ce_15pct": 7.22366,
+        "masked_recover_top1_15pct": 0.0556797
+      },
+      "gate_a": {
+        "cross_node_std_mean": 0.00124036,
+        "unit_norm_err_mean": 0.000899595,
+        "min_den_rational_min": 0.752766,
+        "hard_group_max_size_mean": 84.125,
+        "hard_group_mean_size_mean": 16,
+        "embedding_sub384_participation_ratio": 105.549,
+        "embedding_top10_eig_share": 0.13226,
+        "noncollapse_pass": true
+      },
+      "gate_b": {
+        "token_by_token_bmm_count": 0,
+        "token_by_token_bmm_zero_pass": true,
+        "fixed_state_bytes_per_seq": 794112,
+        "reference_4layer_kv_cache_bytes_at_2k": 25165824,
+        "bmm_shape_histogram": {
+          "k0_M128_N32": 8,
+          "k0_M32_N128": 8,
+          "k1_M128_N768": 16,
+          "k1_M32_N768": 8,
+          "k2_M32_N1": 8,
+          "k2_M32_N768": 8
+        },
+        "note": "SXPL has token-node [B,32,128] and node-token [B,128,32] interactions for block-state aggregation and queries [B,32,128] token-to-node attention, NOT token x token self-attention. Zero KV cache."
+      },
+      "gate_c": {
+        "causal_future_perturb_max_abs_diff": 0,
+        "causal_argmax_unchanged_frac": 1,
+        "partial_chunk_no_commit_vs_full_max_abs_diff": 0,
+        "state_sensitivity_rel_frob": {
+          "dist_64_tok": 0.0380043,
+          "dist_256_tok": 0.0573515,
+          "dist_1024_tok": 0.118417,
+          "dist_2048_tok": 0.189253
+        },
+        "cross_chunk_grad_norm_last_chunk_only_loss": 80.2374,
+        "bptt_full_vs_tbptt_seg4_grad_cosine": 0.936951
+      },
+      "checkpoint_check": {
+        "sxw_roundtrip_max_abs_diff": 0,
+        "manifold_snapshot_json": "K:\\SXPL4D\\runs\\P3_sxpl_struct_30M\\eval\\gates_P3_30M.json.manifold.json"
+      },
+      "cpu_hip_parity": {
+        "max_abs_logit_diff": 0.0625,
+        "mean_abs_logit_diff": 0.00400201,
+        "argmax_agreement_frac": 1
+      },
+      "gate_d_ablations": {
+        "oasp_operator_rows_shared": 256,
+        "oasp_operator_rows_baseline": 1024,
+        "oasp_rows_shared_from_run": 256,
+        "oasp_rows_off_from_run": 1024,
+        "oasp_fwd_bwd_step_ms_on": 229.824,
+        "oasp_fwd_bwd_step_ms_off": 217.894,
+        "age_fwd_bwd_step_ms_on": 225.69,
+        "age_fwd_bwd_step_ms_off": 226.946,
+        "age_active_turnover_per_chunk_on": 0.897321,
+        "age_active_turnover_per_chunk_off": 0,
+        "age_distinct_nodes_covered_over_64_chunks_on": 0.978516,
+        "age_distinct_nodes_covered_over_64_chunks_off": 0.25,
+        "active_nodes_A": 128,
+        "total_nodes_N": 512
+      },
+      "ast_relation_7class": {
+        "val_top1": 0.0804196,
+        "labeled_positions_per_8batches": 3459,
+        "class_ids_note": "0=实体关联,1=属性,2=因果,3=时间,4=条件,5=从属,6=矛盾"
+      },
+      "ood_teacher_forced": {
+        "overall": {
+          "answer_ce": 6.72482,
+          "answer_ppl": 832.819,
+          "answer_token_top1": 0.0826087,
+          "answer_seq_exact_match_teacher_forced": 0,
+          "n_answer_tokens": 15640,
+          "n_samples": 430
+        },
+        "by_ability": {
+          "time_change": {
+            "ce": 6.51214,
+            "token_top1": 0.107679,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "compose_multi": {
+            "ce": 6.9097,
+            "token_top1": 0.0707071,
+            "seq_em_tf": 0,
+            "n_samples": 70
+          },
+          "conflict_detect": {
+            "ce": 6.67576,
+            "token_top1": 0.076875,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "long_range_ref": {
+            "ce": 6.52873,
+            "token_top1": 0.11234,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "merge_facts": {
+            "ce": 6.80614,
+            "token_top1": 0.0812822,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "uncertain_missing": {
+            "ce": 6.76777,
+            "token_top1": 0.0687369,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          }
+        },
+        "by_source": {
+          "program": {
+            "ce": 6.85539,
+            "token_top1": 0.0683928,
+            "n_samples": 109
+          },
+          "natural_extract": {
+            "ce": 6.52745,
+            "token_top1": 0.103664,
+            "n_samples": 67
+          },
+          "manual": {
+            "ce": 6.76806,
+            "token_top1": 0.0863607,
+            "n_samples": 86
+          },
+          "real_kg": {
+            "ce": 6.71167,
+            "token_top1": 0.0734486,
+            "n_samples": 168
+          }
+        },
+        "by_lang": {
+          "zh": {
+            "ce": 7.04211,
+            "token_top1": 0.0665264,
+            "n_samples": 144
+          },
+          "en": {
+            "ce": 6.37949,
+            "token_top1": 0.10905,
+            "n_samples": 144
+          },
+          "other": {
+            "ce": 6.78011,
+            "token_top1": 0.0628256,
+            "n_samples": 142
+          }
+        }
+      },
+      "ood_ablation_oasp_off": {
+        "overall": {
+          "answer_ce": 6.72806,
+          "answer_ppl": 835.524,
+          "answer_token_top1": 0.0820332,
+          "answer_seq_exact_match_teacher_forced": 0,
+          "n_answer_tokens": 15640,
+          "n_samples": 430
+        },
+        "by_ability": {
+          "time_change": {
+            "ce": 6.51282,
+            "token_top1": 0.105105,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "compose_multi": {
+            "ce": 6.91135,
+            "token_top1": 0.0703186,
+            "seq_em_tf": 0,
+            "n_samples": 70
+          },
+          "conflict_detect": {
+            "ce": 6.67729,
+            "token_top1": 0.0778125,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "long_range_ref": {
+            "ce": 6.552,
+            "token_top1": 0.109787,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "merge_facts": {
+            "ce": 6.80618,
+            "token_top1": 0.082427,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "uncertain_missing": {
+            "ce": 6.77213,
+            "token_top1": 0.0666434,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          }
+        },
+        "by_source": {
+          "program": {
+            "ce": 6.86428,
+            "token_top1": 0.0659502,
+            "n_samples": 109
+          },
+          "natural_extract": {
+            "ce": 6.53024,
+            "token_top1": 0.10408,
+            "n_samples": 67
+          },
+          "manual": {
+            "ce": 6.77153,
+            "token_top1": 0.085086,
+            "n_samples": 86
+          },
+          "real_kg": {
+            "ce": 6.71249,
+            "token_top1": 0.074059,
+            "n_samples": 168
+          }
+        },
+        "by_lang": {
+          "zh": {
+            "ce": 7.04503,
+            "token_top1": 0.0665264,
+            "n_samples": 144
+          },
+          "en": {
+            "ce": 6.38391,
+            "token_top1": 0.107759,
+            "n_samples": 144
+          },
+          "other": {
+            "ce": 6.78174,
+            "token_top1": 0.0625192,
+            "n_samples": 142
+          }
+        }
+      },
+      "ood_ablation_age_off": {
+        "overall": {
+          "answer_ce": 6.7441,
+          "answer_ppl": 849.033,
+          "answer_token_top1": 0.083376,
+          "answer_seq_exact_match_teacher_forced": 0,
+          "n_answer_tokens": 15640,
+          "n_samples": 430
+        },
+        "by_ability": {
+          "time_change": {
+            "ce": 6.49054,
+            "token_top1": 0.108537,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "compose_multi": {
+            "ce": 6.91636,
+            "token_top1": 0.0745921,
+            "seq_em_tf": 0,
+            "n_samples": 70
+          },
+          "conflict_detect": {
+            "ce": 6.68509,
+            "token_top1": 0.0790625,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "long_range_ref": {
+            "ce": 6.78127,
+            "token_top1": 0.0944681,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "merge_facts": {
+            "ce": 6.80142,
+            "token_top1": 0.0855753,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          },
+          "uncertain_missing": {
+            "ce": 6.77638,
+            "token_top1": 0.068388,
+            "seq_em_tf": 0,
+            "n_samples": 72
+          }
+        },
+        "by_source": {
+          "program": {
+            "ce": 6.93419,
+            "token_top1": 0.0639961,
+            "n_samples": 109
+          },
+          "natural_extract": {
+            "ce": 6.53108,
+            "token_top1": 0.101998,
+            "n_samples": 67
+          },
+          "manual": {
+            "ce": 6.76555,
+            "token_top1": 0.0913002,
+            "n_samples": 86
+          },
+          "real_kg": {
+            "ce": 6.74164,
+            "token_top1": 0.0722279,
+            "n_samples": 168
+          }
+        },
+        "by_lang": {
+          "zh": {
+            "ce": 7.05653,
+            "token_top1": 0.0689544,
+            "n_samples": 144
+          },
+          "en": {
+            "ce": 6.40821,
+            "token_top1": 0.10905,
+            "n_samples": 144
+          },
+          "other": {
+            "ce": 6.79068,
+            "token_top1": 0.0619062,
+            "n_samples": 142
+          }
+        }
+      },
+      "ood_open_loop_greedy": {
+        "n_samples": 240,
+        "max_new_tokens": 40,
+        "em_norm_exact_match": 0,
+        "contains_answer_rate": 0,
+        "per_ability_em": {
+          "compose_multi": {
+            "em": 0,
+            "n": 40
+          },
+          "conflict_detect": {
+            "em": 0,
+            "n": 40
+          },
+          "long_range_ref": {
+            "em": 0,
+            "n": 40
+          },
+          "merge_facts": {
+            "em": 0,
+            "n": 40
+          },
+          "time_change": {
+            "em": 0,
+            "n": 40
+          },
+          "uncertain_missing": {
+            "em": 0,
+            "n": 40
+          }
+        }
+      }
+    }
+  },
+  "ood_scores": {
+    "P2_100M": {
+      "n_matched": 154,
+      "overall_em_strict": 0.0,
+      "overall_contains_strict": 0.0,
+      "overall_aux_char3_f1": 0.0079,
+      "six_core_ability_mean_em": 0.0,
+      "six_core_ability_mean_aux_f1": 0.0085,
+      "by_ability": {
+        "time_change": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.016
+        },
+        "compose_multi": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0042
+        },
+        "conflict_detect": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0064
+        },
+        "long_range_ref": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0088
+        },
+        "merge_facts": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0068
+        },
+        "uncertain_missing": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0085
+        },
+        "graph2text_small10": {
+          "n": 10,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0
+        }
+      },
+      "by_source": {
+        "real_kg": {
+          "n": 48,
+          "em": 0.0,
+          "contains": 0.0
+        },
+        "program": {
+          "n": 35,
+          "em": 0.0,
+          "contains": 0.0
+        },
+        "natural_extract": {
+          "n": 32,
+          "em": 0.0,
+          "contains": 0.0
+        },
+        "manual": {
+          "n": 39,
+          "em": 0.0,
+          "contains": 0.0
+        }
+      },
+      "avg_prefill_ms": 15.11,
+      "avg_decode_ms_per_tok": 3.223,
+      "examples_sample": [
+        {
+          "ability": "time_change",
+          "source": "real_kg",
+          "lang": "zh",
+          "gt_answer": "发生了变化：1597–1794 年是“君主京師”，而 1949–1999 年是“中央政府所在地”",
+          "pred": "在“一”的“”“””“””“””“””“””“””的““”””““”””““””",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "real_kg",
+          "lang": "zh",
+          "gt_answer": "中央政府所在地（因为 1960 年位于 1949–1999 的有效时间限定区间内）",
+          "pred": "在1968年，月19日年，月日日，在《西山中》中，在《大》中》：《中国》中》《《》《》》",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.027
+        },
+        {
+          "ability": "time_change",
+          "source": "program",
+          "lang": "zh",
+          "gt_answer": "经历了两次变化：助理研究员 → 项目负责人 → 实验室主任，最新的是实验室主任。",
+          "pred": "3. \n\n\nimport com.\nimport com.\nimport com.\nimport com.\nimport com.\nimport com.",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "natural_extract",
+          "lang": "zh",
+          "gt_answer": "按原句顺序：2003年对应“：莱奥波尔多·加尔铁里”，到1926年对应“出生）”；两个年份节点记录的内容不同，体现先后顺序",
+          "pred": "� ：\n\n* \n* \n* 年（）\n* ）\n* \n* \n ：",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "manual",
+          "lang": "zh",
+          "gt_answer": "周一 9 点嫁接完成时按规程应处于术后干燥不喷水状态；到了周一晚 21 点（术后第 12 小时整附近，9 点到 21 点恰为 12 小时——注意喷水时长十分钟跨过术后 12 小时临界点），学徒岑照野向切口喷水十分钟，使切口由未沾水变为大量淋水潮湿状态",
+          "pred": "在上午的上，但在上午的上，在上午的上，在上午的上，在上午的上，在上，在上午的，在",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "real_kg",
+          "lang": "zh",
+          "gt_answer": "君主京師（因为 1679 年位于 1597–1794 的有效时间限定区间内）",
+          "pred": "在1968年，月1日，在上午2.5\n2 \n1 ： \n \n   \n* \n ：",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        }
+      ]
+    },
+    "Base_100M": {
+      "n_matched": 154,
+      "overall_em_strict": 0.0,
+      "overall_contains_strict": 0.0,
+      "overall_aux_char3_f1": 0.01,
+      "six_core_ability_mean_em": 0.0,
+      "six_core_ability_mean_aux_f1": 0.01,
+      "by_ability": {
+        "time_change": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0115
+        },
+        "compose_multi": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0094
+        },
+        "conflict_detect": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0107
+        },
+        "long_range_ref": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.005
+        },
+        "merge_facts": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0082
+        },
+        "uncertain_missing": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0153
+        },
+        "graph2text_small10": {
+          "n": 10,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0094
+        }
+      },
+      "by_source": {
+        "real_kg": {
+          "n": 48,
+          "em": 0.0,
+          "contains": 0.0
+        },
+        "program": {
+          "n": 35,
+          "em": 0.0,
+          "contains": 0.0
+        },
+        "natural_extract": {
+          "n": 32,
+          "em": 0.0,
+          "contains": 0.0
+        },
+        "manual": {
+          "n": 39,
+          "em": 0.0,
+          "contains": 0.0
+        }
+      },
+      "avg_prefill_ms": 0.0,
+      "avg_decode_ms_per_tok": 2.42,
+      "examples_sample": [
+        {
+          "ability": "time_change",
+          "source": "real_kg",
+          "lang": "zh",
+          "gt_answer": "发生了变化：1597–1794 年是“君主京師”，而 1949–1999 年是“中央政府所在地”",
+          "pred": "p\n\n\n�\n\n the</s>\n\n\n�\n\n\n\n\n-\n\n\n\n\n and the and the\n\n法，",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "real_kg",
+          "lang": "zh",
+          "gt_answer": "中央政府所在地（因为 1960 年位于 1949–1999 的有效时间限定区间内）",
+          "pred": "辅导技术的发展海外\n李乎hip</s>逆\n。妻 probl of\n至关重要的角色技术的发展技术的发展\n技术的发展技术的发展技术的发展p技术的发展based, &,\n1.\n\n\n\n\n\n\np\t",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "program",
+          "lang": "zh",
+          "gt_answer": "经历了两次变化：助理研究员 → 项目负责人 → 实验室主任，最新的是实验室主任。",
+          "pred": "printlnicing多cloud,\np问\n\nE =\nron a..\n 1 thep\npt,\n\n<s>.\n\n\n\n\n�面对困难 québéc\n\n @",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "natural_extract",
+          "lang": "zh",
+          "gt_answer": "按原句顺序：2003年对应“：莱奥波尔多·加尔铁里”，到1926年对应“出生）”；两个年份节点记录的内容不同，体现先后顺序",
+          "pred": "rael：您需要 affectp\n and\noc:\\\n and\n)\n\n功能和\n\nP return�</s> (\n regularly这一\n可能性技术的发展技术的发展\n)(\n技术的发展技术的发展。技术的发展 and and",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "manual",
+          "lang": "zh",
+          "gt_answer": "周一 9 点嫁接完成时按规程应处于术后干燥不喷水状态；到了周一晚 21 点（术后第 12 小时整附近，9 点到 21 点恰为 12 小时——注意喷水时长十分钟跨过术后 12 小时临界点），学徒岑照野向切口喷水十分钟，使切口由未沾水变为大量淋水潮湿状态",
+          "pred": "，\n and and the and and the and\n\n the and\n and and\n技术的发展\n\n and技术的发展 the\n of技术的发展 and and and and and\n a八 and and and and and and",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "real_kg",
+          "lang": "zh",
+          "gt_answer": "君主京師（因为 1679 年位于 1597–1794 的有效时间限定区间内）",
+          "pred": "不要 sn\n技术的发展term the 10\np卖\n ofpayload\n至关重要的角色技术的发展\n技术的发展技术的发展技术的发展问技术的发展based,&\n\n\n\n\n\n\n\n\n<s>.\n the and",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        }
+      ]
+    },
+    "P3_30M": {
+      "n_matched": 154,
+      "overall_em_strict": 0.0,
+      "overall_contains_strict": 0.0,
+      "overall_aux_char3_f1": 0.0139,
+      "six_core_ability_mean_em": 0.0,
+      "six_core_ability_mean_aux_f1": 0.0149,
+      "by_ability": {
+        "time_change": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0201
+        },
+        "compose_multi": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0103
+        },
+        "conflict_detect": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0081
+        },
+        "long_range_ref": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0207
+        },
+        "merge_facts": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0186
+        },
+        "uncertain_missing": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0116
+        },
+        "graph2text_small10": {
+          "n": 10,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0
+        }
+      },
+      "by_source": {
+        "real_kg": {
+          "n": 48,
+          "em": 0.0,
+          "contains": 0.0
+        },
+        "program": {
+          "n": 35,
+          "em": 0.0,
+          "contains": 0.0
+        },
+        "natural_extract": {
+          "n": 32,
+          "em": 0.0,
+          "contains": 0.0
+        },
+        "manual": {
+          "n": 39,
+          "em": 0.0,
+          "contains": 0.0
+        }
+      },
+      "avg_prefill_ms": 15.26,
+      "avg_decode_ms_per_tok": 3.06,
+      "examples_sample": [
+        {
+          "ability": "time_change",
+          "source": "real_kg",
+          "lang": "zh",
+          "gt_answer": "发生了变化：1597–1794 年是“君主京師”，而 1949–1999 年是“中央政府所在地”",
+          "pred": "在“一”的“”“””“””“””“””“””“””的““””“””“”“””“”",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "real_kg",
+          "lang": "zh",
+          "gt_answer": "中央政府所在地（因为 1960 年位于 1949–1999 的有效时间限定区间内）",
+          "pred": "*  \n*   月 日 月 日 月 日 月 日 月 日 \n*   月 日",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "program",
+          "lang": "zh",
+          "gt_answer": "经历了两次变化：助理研究员 → 项目负责人 → 实验室主任，最新的是实验室主任。",
+          "pred": "* 不 \n* \n ：\n\n* \n\n* \n\n* \n\n* \n\n* \n\n* \n\n*",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "natural_extract",
+          "lang": "zh",
+          "gt_answer": "按原句顺序：2003年对应“：莱奥波尔多·加尔铁里”，到1926年对应“出生）”；两个年份节点记录的内容不同，体现先后顺序",
+          "pred": "� ：\n* \n* \n* <sep><a>A <sep><a>A <sep><a>A <sep><a>A <sep><a>A <sep><a>A <sep><a>A",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "manual",
+          "lang": "zh",
+          "gt_answer": "周一 9 点嫁接完成时按规程应处于术后干燥不喷水状态；到了周一晚 21 点（术后第 12 小时整附近，9 点到 21 点恰为 12 小时——注意喷水时长十分钟跨过术后 12 小时临界点），学徒岑照野向切口喷水十分钟，使切口由未沾水变为大量淋水潮湿状态",
+          "pred": "在上，在上上午，上午，在上，在上上，上有一百分，不好，不不好，不不好，但我们就不想",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "real_kg",
+          "lang": "zh",
+          "gt_answer": "君主京師（因为 1679 年位于 1597–1794 的有效时间限定区间内）",
+          "pred": "年（1） ）\n*  月 日 月 日 月 日 月 日 月 年） 月 日 月 日",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        }
+      ]
+    },
+    "RegMix_struct2pct": {
+      "n_matched": 154,
+      "overall_em_strict": 0.0,
+      "overall_contains_strict": 0.0,
+      "overall_aux_char3_f1": 0.0161,
+      "six_core_ability_mean_em": 0.0,
+      "six_core_ability_mean_aux_f1": 0.0171,
+      "by_ability": {
+        "time_change": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0177
+        },
+        "compose_multi": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0146
+        },
+        "conflict_detect": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0098
+        },
+        "long_range_ref": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0225
+        },
+        "merge_facts": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0176
+        },
+        "uncertain_missing": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0203
+        },
+        "graph2text_small10": {
+          "n": 10,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0015
+        }
+      },
+      "by_source": {
+        "real_kg": {
+          "n": 48,
+          "em": 0.0,
+          "contains": 0.0
+        },
+        "program": {
+          "n": 35,
+          "em": 0.0,
+          "contains": 0.0
+        },
+        "natural_extract": {
+          "n": 32,
+          "em": 0.0,
+          "contains": 0.0
+        },
+        "manual": {
+          "n": 39,
+          "em": 0.0,
+          "contains": 0.0
+        }
+      },
+      "avg_prefill_ms": 14.98,
+      "avg_decode_ms_per_tok": 3.069,
+      "examples_sample": [
+        {
+          "ability": "time_change",
+          "source": "real_kg",
+          "lang": "zh",
+          "gt_answer": "发生了变化：1597–1794 年是“君主京師”，而 1949–1999 年是“中央政府所在地”",
+          "pred": "用，是“有“””“””“”“””“””“””“””““””“”“””“”“””“",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "real_kg",
+          "lang": "zh",
+          "gt_answer": "中央政府所在地（因为 1960 年位于 1949–1999 的有效时间限定区间内）",
+          "pred": "* \n* \n* \n* \n* \n* \n* \n ： \n \n \n* \n* \n*",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "program",
+          "lang": "zh",
+          "gt_answer": "经历了两次变化：助理研究员 → 项目负责人 → 实验室主任，最新的是实验室主任。",
+          "pred": "* \n* \n* \n* \n* \n* \n* \n\n* \n\n* \n* \n* \n* \n*",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "natural_extract",
+          "lang": "zh",
+          "gt_answer": "按原句顺序：2003年对应“：莱奥波尔多·加尔铁里”，到1926年对应“出生）”；两个年份节点记录的内容不同，体现先后顺序",
+          "pred": "�（1974年）\n19年，在1968年，月19日，在19年，上午日，在19年，上午日，在19年，上",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "manual",
+          "lang": "zh",
+          "gt_answer": "周一 9 点嫁接完成时按规程应处于术后干燥不喷水状态；到了周一晚 21 点（术后第 12 小时整附近，9 点到 21 点恰为 12 小时——注意喷水时长十分钟跨过术后 12 小时临界点），学徒岑照野向切口喷水十分钟，使切口由未沾水变为大量淋水潮湿状态",
+          "pred": "在上午，上午，在上午上，在上上午，在上上午，在上上午，在上上午，在上，在上上，上",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "real_kg",
+          "lang": "zh",
+          "gt_answer": "君主京師（因为 1679 年位于 1597–1794 的有效时间限定区间内）",
+          "pred": "* 年 月 日 月 日 月 日 月 日 月 日 月 日，以“一”的“””“”",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        }
+      ]
+    },
+    "RegMix_struct5pct": {
+      "n_matched": 154,
+      "overall_em_strict": 0.0,
+      "overall_contains_strict": 0.0,
+      "overall_aux_char3_f1": 0.013,
+      "six_core_ability_mean_em": 0.0,
+      "six_core_ability_mean_aux_f1": 0.0139,
+      "by_ability": {
+        "time_change": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0171
+        },
+        "compose_multi": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0115
+        },
+        "conflict_detect": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0107
+        },
+        "long_range_ref": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0204
+        },
+        "merge_facts": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0134
+        },
+        "uncertain_missing": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0105
+        },
+        "graph2text_small10": {
+          "n": 10,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0
+        }
+      },
+      "by_source": {
+        "real_kg": {
+          "n": 48,
+          "em": 0.0,
+          "contains": 0.0
+        },
+        "program": {
+          "n": 35,
+          "em": 0.0,
+          "contains": 0.0
+        },
+        "natural_extract": {
+          "n": 32,
+          "em": 0.0,
+          "contains": 0.0
+        },
+        "manual": {
+          "n": 39,
+          "em": 0.0,
+          "contains": 0.0
+        }
+      },
+      "avg_prefill_ms": 14.99,
+      "avg_decode_ms_per_tok": 3.071,
+      "examples_sample": [
+        {
+          "ability": "time_change",
+          "source": "real_kg",
+          "lang": "zh",
+          "gt_answer": "发生了变化：1597–1794 年是“君主京師”，而 1949–1999 年是“中央政府所在地”",
+          "pred": "在“一”的“”“””“”“””“””“”“””“”““”“””“”“””“”“”",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "real_kg",
+          "lang": "zh",
+          "gt_answer": "中央政府所在地（因为 1960 年位于 1949–1999 的有效时间限定区间内）",
+          "pred": "在1919年，在19年5月，日上午，在上午，上午，在上午，上午，在19年，上午，在上，在",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "program",
+          "lang": "zh",
+          "gt_answer": "经历了两次变化：助理研究员 → 项目负责人 → 实验室主任，最新的是实验室主任。",
+          "pred": "* 不定：\n\n* \n* \n* \n* \n* \n* \n* \n* \n* \n* \n*",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "natural_extract",
+          "lang": "zh",
+          "gt_answer": "按原句顺序：2003年对应“：莱奥波尔多·加尔铁里”，到1926年对应“出生）”；两个年份节点记录的内容不同，体现先后顺序",
+          "pred": "�（1919年）\n19年，在1960年，在19年，上午日，在19年，上午，在上，在上上，上有了",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "manual",
+          "lang": "zh",
+          "gt_answer": "周一 9 点嫁接完成时按规程应处于术后干燥不喷水状态；到了周一晚 21 点（术后第 12 小时整附近，9 点到 21 点恰为 12 小时——注意喷水时长十分钟跨过术后 12 小时临界点），学徒岑照野向切口喷水十分钟，使切口由未沾水变为大量淋水潮湿状态",
+          "pred": "在上午，上午，在上午，上午，在上午，上午，在上午，上午，在上午，上，在上午，上午",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "real_kg",
+          "lang": "zh",
+          "gt_answer": "君主京師（因为 1679 年位于 1597–1794 的有效时间限定区间内）",
+          "pred": "在1912年，在19年5月，日上午，在上午，上午，在上午，上午，在19年，上午日，在19年",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        }
+      ]
+    },
+    "RegMix_struct10pct": {
+      "n_matched": 154,
+      "overall_em_strict": 0.0,
+      "overall_contains_strict": 0.0,
+      "overall_aux_char3_f1": 0.0185,
+      "six_core_ability_mean_em": 0.0,
+      "six_core_ability_mean_aux_f1": 0.0191,
+      "by_ability": {
+        "time_change": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.025
+        },
+        "compose_multi": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0126
+        },
+        "conflict_detect": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0183
+        },
+        "long_range_ref": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0231
+        },
+        "merge_facts": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0186
+        },
+        "uncertain_missing": {
+          "n": 24,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0171
+        },
+        "graph2text_small10": {
+          "n": 10,
+          "em": 0.0,
+          "contains": 0.0,
+          "aux_char3_f1": 0.0091
+        }
+      },
+      "by_source": {
+        "real_kg": {
+          "n": 48,
+          "em": 0.0,
+          "contains": 0.0
+        },
+        "program": {
+          "n": 35,
+          "em": 0.0,
+          "contains": 0.0
+        },
+        "natural_extract": {
+          "n": 32,
+          "em": 0.0,
+          "contains": 0.0
+        },
+        "manual": {
+          "n": 39,
+          "em": 0.0,
+          "contains": 0.0
+        }
+      },
+      "avg_prefill_ms": 14.93,
+      "avg_decode_ms_per_tok": 2.963,
+      "examples_sample": [
+        {
+          "ability": "time_change",
+          "source": "real_kg",
+          "lang": "zh",
+          "gt_answer": "发生了变化：1597–1794 年是“君主京師”，而 1949–1999 年是“中央政府所在地”",
+          "pred": "在“一”的“”“””“”“””“”“””“”“””““”“””“”“””“”“”",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "real_kg",
+          "lang": "zh",
+          "gt_answer": "中央政府所在地（因为 1960 年位于 1949–1999 的有效时间限定区间内）",
+          "pred": "在1973年，在19年，上午，在上午，上午，在上，在上上，上有了，在上，在上上，上，在",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "program",
+          "lang": "zh",
+          "gt_answer": "经历了两次变化：助理研究员 → 项目负责人 → 实验室主任，最新的是实验室主任。",
+          "pred": "* 年，月日日，在《西山西》中，在《大夫人》中，以《大》的，但不不好，不不好，",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "natural_extract",
+          "lang": "zh",
+          "gt_answer": "按原句顺序：2003年对应“：莱奥波尔多·加尔铁里”，到1926年对应“出生）”；两个年份节点记录的内容不同，体现先后顺序",
+          "pred": "在1973年，1918年，1919年，在19年，上午，在上，在上上，上，在上上，上，在上上，上",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "manual",
+          "lang": "zh",
+          "gt_answer": "周一 9 点嫁接完成时按规程应处于术后干燥不喷水状态；到了周一晚 21 点（术后第 12 小时整附近，9 点到 21 点恰为 12 小时——注意喷水时长十分钟跨过术后 12 小时临界点），学徒岑照野向切口喷水十分钟，使切口由未沾水变为大量淋水潮湿状态",
+          "pred": "在上午，上午，在上午，上午，在上午，上午，在上午，上午，在上午，上，在上午，上午",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        },
+        {
+          "ability": "time_change",
+          "source": "real_kg",
+          "lang": "zh",
+          "gt_answer": "君主京師（因为 1679 年位于 1597–1794 的有效时间限定区间内）",
+          "pred": "在1973年，在19年4月，日上午，在上午，上午，在上，在上上，在19年，上午，在上，在",
+          "em": false,
+          "contains": false,
+          "f1_3gram": 0.0
+        }
+      ]
+    }
+  },
+  "needle_scores": {
+    "P2_100M": {
+      "tag": "P2_100M",
+      "n_matched": 40,
+      "strict_password_accuracy": 0.0,
+      "digit_only_accuracy": 0.0,
+      "by_needle_position": {
+        "needle_pos~128_tok (avg_dist_1828_tok)": {
+          "n": 10,
+          "strict_password_rate": 0.0,
+          "digit_rate": 0.0
+        },
+        "needle_pos~512_tok (avg_dist_1444_tok)": {
+          "n": 10,
+          "strict_password_rate": 0.0,
+          "digit_rate": 0.0
+        },
+        "needle_pos~1024_tok (avg_dist_932_tok)": {
+          "n": 10,
+          "strict_password_rate": 0.0,
+          "digit_rate": 0.0
+        },
+        "needle_pos~1800_tok (avg_dist_156_tok)": {
+          "n": 10,
+          "strict_password_rate": 0.0,
+          "digit_rate": 0.0
+        }
+      },
+      "avg_prefill_ms": 118.85,
+      "examples": [
+        {
+          "id": "needle2k_00",
+          "password": "赤霞-5202",
+          "dist_from_end": 933,
+          "pred_clean": "P-1-1-1-1-1-1-1-1-1-1-",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_01",
+          "password": "金粟-3597",
+          "dist_from_end": 157,
+          "pred_clean": "P-1-1-1-1-1-1-1-1-1-1-",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_02",
+          "password": "青梧-7134",
+          "dist_from_end": 1444,
+          "pred_clean": "P-1-1-1-1-1-1-1-1-1-1-",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_03",
+          "password": "银杉-1292",
+          "dist_from_end": 932,
+          "pred_clean": "P-1-1-1-1-1-1-1-1-1-1-",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_04",
+          "password": "绛雪-9720",
+          "dist_from_end": 932,
+          "pred_clean": "\n1.1-1-1-1-1-1-1-1-1-1-1",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_05",
+          "password": "银杉-9760",
+          "dist_from_end": 1445,
+          "pred_clean": "P-1-1-1-1-1-1-1-1-1-1-",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_06",
+          "password": "沧澜-1234",
+          "dist_from_end": 931,
+          "pred_clean": "P-1-1-1-1-1-1-1-1-1-1-",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_07",
+          "password": "琉璃-3956",
+          "dist_from_end": 156,
+          "pred_clean": "P-1-1-1-1-1-1-1-1-1-1-",
+          "strict_hit": false
+        }
+      ]
+    },
+    "Base_100M": {
+      "tag": "Base_100M",
+      "n_matched": 40,
+      "strict_password_accuracy": 0.0,
+      "digit_only_accuracy": 0.0,
+      "by_needle_position": {
+        "needle_pos~128_tok (avg_dist_1828_tok)": {
+          "n": 10,
+          "strict_password_rate": 0.0,
+          "digit_rate": 0.0
+        },
+        "needle_pos~512_tok (avg_dist_1444_tok)": {
+          "n": 10,
+          "strict_password_rate": 0.0,
+          "digit_rate": 0.0
+        },
+        "needle_pos~1024_tok (avg_dist_932_tok)": {
+          "n": 10,
+          "strict_password_rate": 0.0,
+          "digit_rate": 0.0
+        },
+        "needle_pos~1800_tok (avg_dist_156_tok)": {
+          "n": 10,
+          "strict_password_rate": 0.0,
+          "digit_rate": 0.0
+        }
+      },
+      "avg_prefill_ms": 0.0,
+      "examples": [
+        {
+          "id": "needle2k_00",
+          "password": "赤霞-5202",
+          "dist_from_end": 933,
+          "pred_clean": "，： agriculture\n c, ask and c：，，，，，\n：，.\n，\n B\n",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_01",
+          "password": "金粟-3597",
+          "dist_from_end": 157,
+          "pred_clean": "âteau；的\n\n毛,\n,ouis a，，，\n,local-\n---\n",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_02",
+          "password": "青梧-7134",
+          "dist_from_end": 1444,
+          "pred_clean": "�\n and\n：，，\n：\n there,ics the few\n c-税\n，\n in",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_03",
+          "password": "银杉-1292",
+          "dist_from_end": 932,
+          "pred_clean": "proto邮政 the what\n,\n-\n-, gr\n synd： in\n-BA\n\n,可以有效",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_04",
+          "password": "绛雪-9720",
+          "dist_from_end": 932,
+          "pred_clean": "proto thePoint，，，，，\n few，，，\n, and沉思 the and and B comm\n-",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_05",
+          "password": "银杉-9760",
+          "dist_from_end": 1445,
+          "pred_clean": "名称\n学习\n who laquelle a great_ there\n who可以有效，\n who\n the\n： getp\n",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_06",
+          "password": "沧澜-1234",
+          "dist_from_end": 931,
+          "pred_clean": "its我们在 =\n\n\n，，，，，\n的�\n，，，\n，，，\n，，",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_07",
+          "password": "琉璃-3956",
+          "dist_from_end": 156,
+          "pred_clean": "âteau）\n who\n：，\n\n few\n的�，\n和\n管\n. and a- 1 in",
+          "strict_hit": false
+        }
+      ]
+    },
+    "P3_30M": {
+      "tag": "P3_30M",
+      "n_matched": 40,
+      "strict_password_accuracy": 0.0,
+      "digit_only_accuracy": 0.0,
+      "by_needle_position": {
+        "needle_pos~128_tok (avg_dist_1828_tok)": {
+          "n": 10,
+          "strict_password_rate": 0.0,
+          "digit_rate": 0.0
+        },
+        "needle_pos~512_tok (avg_dist_1444_tok)": {
+          "n": 10,
+          "strict_password_rate": 0.0,
+          "digit_rate": 0.0
+        },
+        "needle_pos~1024_tok (avg_dist_932_tok)": {
+          "n": 10,
+          "strict_password_rate": 0.0,
+          "digit_rate": 0.0
+        },
+        "needle_pos~1800_tok (avg_dist_156_tok)": {
+          "n": 10,
+          "strict_password_rate": 0.0,
+          "digit_rate": 0.0
+        }
+      },
+      "avg_prefill_ms": 118.95,
+      "examples": [
+        {
+          "id": "needle2k_00",
+          "password": "赤霞-5202",
+          "dist_from_end": 933,
+          "pred_clean": " “I风风风风风风风风风风风风风风风风风风风风风风",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_01",
+          "password": "金粟-3597",
+          "dist_from_end": 157,
+          "pred_clean": "本文摘要指出，指出指出，指出风风风风风风风风风风风风风",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_02",
+          "password": "青梧-7134",
+          "dist_from_end": 1444,
+          "pred_clean": "本文摘要指出指出，指出指出指出，指出指出指出，坚持坚持坚持坚持坚持坚持坚持坚持",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_03",
+          "password": "银杉-1292",
+          "dist_from_end": 932,
+          "pred_clean": "本文摘要坚持指出，指出指出，坚持坚持坚持坚持坚持坚持坚持坚持坚持坚持坚持坚持坚持",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_04",
+          "password": "绛雪-9720",
+          "dist_from_end": 932,
+          "pred_clean": "Given a “S-1-1-1-1-1-1-1-1-1",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_05",
+          "password": "银杉-9760",
+          "dist_from_end": 1445,
+          "pred_clean": " “风风风风风风风风风风风风风风风风风风风风风风风",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_06",
+          "password": "沧澜-1234",
+          "dist_from_end": 931,
+          "pred_clean": "本文摘要坚持坚持“双动动风动车车车车车车车车车车车",
+          "strict_hit": false
+        },
+        {
+          "id": "needle2k_07",
+          "password": "琉璃-3956",
+          "dist_from_end": 156,
+          "pred_clean": " “Somomon.本文摘要坚持指出指出，坚持坚持坚持坚持坚持坚持坚持坚持坚持",
+          "strict_hit": false
+        }
+      ]
+    }
+  },
+  "speed": {
+    "P2_100M": [
+      {
+        "context_len": 128,
+        "prefill_ms": 7.23134,
+        "prefill_tokens_per_s": 17700.7,
+        "decode_ms_per_tok": 2.88663,
+        "decode_protocol": "incremental_manifold_state_no_kv_cache",
+        "fixed_state_bytes": 794112
+      },
+      {
+        "context_len": 512,
+        "prefill_ms": 45.8337,
+        "prefill_tokens_per_s": 11170.8,
+        "decode_ms_per_tok": 3.22286,
+        "decode_protocol": "incremental_manifold_state_no_kv_cache",
+        "fixed_state_bytes": 794112
+      },
+      {
+        "context_len": 1024,
+        "prefill_ms": 58.7456,
+        "prefill_tokens_per_s": 17431.1,
+        "decode_ms_per_tok": 2.93955,
+        "decode_protocol": "incremental_manifold_state_no_kv_cache",
+        "fixed_state_bytes": 794112
+      },
+      {
+        "context_len": 2048,
+        "prefill_ms": 119.545,
+        "prefill_tokens_per_s": 17131.6,
+        "decode_ms_per_tok": 3.04415,
+        "decode_protocol": "incremental_manifold_state_no_kv_cache",
+        "fixed_state_bytes": 794112
+      }
+    ],
+    "Base_100M": [
+      {
+        "context_len": 128,
+        "prefill_ms": 7.29705,
+        "prefill_tokens_per_s": 17541.3,
+        "decode_ms_per_tok": 1.80266,
+        "decode_protocol": "full_context_reforward_no_kv_cache_cpp_ref",
+        "fixed_state_bytes": 0,
+        "kv_cache_bytes_if_cached": 1572864
+      },
+      {
+        "context_len": 512,
+        "prefill_ms": 2.25838,
+        "prefill_tokens_per_s": 226712,
+        "decode_ms_per_tok": 2.89744,
+        "decode_protocol": "full_context_reforward_no_kv_cache_cpp_ref",
+        "fixed_state_bytes": 0,
+        "kv_cache_bytes_if_cached": 6291456
+      },
+      {
+        "context_len": 1024,
+        "prefill_ms": 4.08044,
+        "prefill_tokens_per_s": 250953,
+        "decode_ms_per_tok": 5.1946,
+        "decode_protocol": "full_context_reforward_no_kv_cache_cpp_ref",
+        "fixed_state_bytes": 0,
+        "kv_cache_bytes_if_cached": 12582912
+      },
+      {
+        "context_len": 2048,
+        "prefill_ms": 9.94013,
+        "prefill_tokens_per_s": 206033,
+        "decode_ms_per_tok": 10.0856,
+        "decode_protocol": "full_context_reforward_no_kv_cache_cpp_ref",
+        "fixed_state_bytes": 0,
+        "kv_cache_bytes_if_cached": 25165824
+      }
+    ],
+    "P3_30M": [
+      {
+        "context_len": 128,
+        "prefill_ms": 7.64705,
+        "prefill_tokens_per_s": 16738.5,
+        "decode_ms_per_tok": 3.00124,
+        "decode_protocol": "incremental_manifold_state_no_kv_cache",
+        "fixed_state_bytes": 794112
+      },
+      {
+        "context_len": 512,
+        "prefill_ms": 33.9968,
+        "prefill_tokens_per_s": 15060.2,
+        "decode_ms_per_tok": 3.06649,
+        "decode_protocol": "incremental_manifold_state_no_kv_cache",
+        "fixed_state_bytes": 794112
+      },
+      {
+        "context_len": 1024,
+        "prefill_ms": 61.785,
+        "prefill_tokens_per_s": 16573.6,
+        "decode_ms_per_tok": 3.11834,
+        "decode_protocol": "incremental_manifold_state_no_kv_cache",
+        "fixed_state_bytes": 794112
+      },
+      {
+        "context_len": 2048,
+        "prefill_ms": 121.485,
+        "prefill_tokens_per_s": 16858.1,
+        "decode_ms_per_tok": 3.37763,
+        "decode_protocol": "incremental_manifold_state_no_kv_cache",
+        "fixed_state_bytes": 794112
+      }
+    ]
+  },
+  "p4_logs": {
+    "test_model_gates_tail": "  module event_enc             2105456\n  module fcpe                   527603\n  module manifold_base         1587296\n  module oasp                   592368\n  module slp                   4105440\n  module sxpl                 10332981\nRunning step 1 (all 5 losses ON)...\nStep 1: L_tot=11.49081 LM=10.09061 AST=1.95039 cons=0.00027 rec=10.09053 stab=0.01038 top1=0.0000 min_den=0.7047 unit_err=0.00094 cross_std=0.00749 grp_mean=16.00 grp_max=80\n  ms: fwd=95.9 bwd=26.4; peaks (GB): o_act=0.105 o_grad=0.115 i_act=0.350 i_grad=0.000; bmm count=28\n  grad w_emb        norm=1.2979e-01 max=1.0900e-03 nonfinite=0\n  grad w_ev_in      norm=1.2650e-02 max=9.4235e-05 nonfinite=0\n  grad w_fc1        norm=9.4557e-06 max=1.5365e-07 nonfinite=0\n  grad w_sx_up      norm=6.3261e-03 max=5.6970e-05 nonfinite=0\n  grad w_slp_out    norm=1.0017e-01 max=9.8801e-04 nonfinite=0\n  grad d_rel        norm=2.3411e-05 max=2.0683e-06 nonfinite=0\n  grad rat_fc1_a    norm=1.4266e-05 max=4.5621e-06 nonfinite=0\n  grad w_pos_delta  norm=8.0768e-06 max=1.0867e-06 nonfinite=0\nStep 2 warm: fwd+bwd(no sync in loop)=39.26 ms (inner fwd=15.93 bwd=23.14) | BLAPO=1.327 ms | shadow=0.71 ms | total=41.30 ms\nStep 3 warm: fwd+bwd(no sync in loop)=33.29 ms (inner fwd=10.30 bwd=22.84) | BLAPO=1.330 ms | shadow=0.79 ms | total=35.42 ms\nStep 4 warm: fwd+bwd(no sync in loop)=33.25 ms (inner fwd=10.27 bwd=22.81) | BLAPO=1.166 ms | shadow=0.73 ms | total=35.14 ms\nStep 5 warm: fwd+bwd(no sync in loop)=33.72 ms (inner fwd=10.56 bwd=22.96) | BLAPO=1.168 ms | shadow=0.70 ms | total=35.59 ms\nStep 6 warm: fwd+bwd(no sync in loop)=33.32 ms (inner fwd=10.32 bwd=22.83) | BLAPO=1.296 ms | shadow=0.69 ms | total=35.31 ms\nStep 7 warm: fwd+bwd(no sync in loop)=35.25 ms (inner fwd=10.36 bwd=24.71) | BLAPO=1.339 ms | shadow=0.71 ms | total=37.30 ms\nStep 8 warm: fwd+bwd(no sync in loop)=33.00 ms (inner fwd=10.33 bwd=22.47) | BLAPO=1.320 ms | shadow=0.84 ms | total=35.16 ms\nStep 9 warm: fwd+bwd(no sync in loop)=33.03 ms (inner fwd=10.36 bwd=22.50) | BLAPO=1.299 ms | shadow=0.72 ms | total=35.06 ms\nStep 10 warm: fwd+bwd(no sync in loop)=33.16 ms (inner fwd=10.48 bwd=22.51) | BLAPO=1.570 ms | shadow=0.84 ms | total=35.57 ms\nPost-update logging loss: L_tot=10.02163 LM=9.04161 AST=0.43809 rec=8.90381 top1=0.2246\nBWD-PROF LM_only_seg4        : 28.04 ms/step (fwd+bwd)\nBWD-PROF LM+AST_seg4         : 28.16 ms/step (fwd+bwd)\nBWD-PROF LM+cons+stab_seg4   : 33.03 ms/step (fwd+bwd)\nBWD-PROF LM+rec_seg4         : 28.23 ms/step (fwd+bwd)\nBWD-PROF LM_only_seg1        : 17.11 ms/step (fwd+bwd)\nBWD-PROF Joint_seg1          : 35.91 ms/step (fwd+bwd)\nBWD-PROF Joint_seg4          : 34.25 ms/step (fwd+bwd)\n  post-near-id grad w_fc1        norm=4.0223e-05\n  post-near-id grad d_rel        norm=9.7704e-06\n  post-near-id grad w_pos_delta  norm=2.7843e-05\nSaved manifold snapshot JSON.\n.sxw roundtrip max param diff = 0.000e+00\n=== Smoke Done ===",
+    "bench_wgrad_tail": "CMD: K:\\SXPL4D\\build\\bench_wgrad.exe\nSelected GPU device 1 (mem 21.5 GB)\nVERIFY baseline F32 C(beta=1) relL2 = 0.000000\nVERIFY swap dwT(beta=0)+addT relL2 = 0.000000\nVERIFY BF16-C(beta=0)+add_to_F32 relL2 = 0.000615\nSHAPE w_fc1_768x768          | F32b1=  0.530 | F32b0+add=  0.389 | swapF32b0+addT=  0.405 | BF16C(b0)+addF32=  0.031 ms\nSHAPE w_sx_up_2048x768       | F32b1=  0.125 | F32b0+add=  0.163 | swapF32b0+addT=  1.228 | BF16C(b0)+addF32=  0.051 ms\nSHAPE w_sx_mid_2048x2048     | F32b1=  3.147 | F32b0+add=  3.140 | swapF32b0+addT=  3.145 | BF16C(b0)+addF32=  0.127 ms\nSHAPE w_sx_dn_768x2048       | F32b1=  1.051 | F32b0+add=  1.172 | swapF32b0+addT=  0.147 | BF16C(b0)+addF32=  0.046 ms\nSHAPE w_emb_24000x1024       | F32b1=  2.141 | F32b0+add=  2.426 | swapF32b0+addT= 20.179 | BF16C(b0)+addF32=  0.652 ms"
+  },
+  "ngram_per_bucket_unigram": [
+    {
+      "l": 0,
+      "c": 0,
+      "sigma": 1,
+      "unigram_ce": 9.0739,
+      "ppl": 8724.9
+    },
+    {
+      "l": 0,
+      "c": 1,
+      "sigma": 1,
+      "unigram_ce": 8.4056,
+      "ppl": 4472.2
+    },
+    {
+      "l": 0,
+      "c": 2,
+      "sigma": 1,
+      "unigram_ce": 8.8191,
+      "ppl": 6762.2
+    },
+    {
+      "l": 0,
+      "c": 3,
+      "sigma": 1,
+      "unigram_ce": 8.1881,
+      "ppl": 3597.8
+    },
+    {
+      "l": 0,
+      "c": 5,
+      "sigma": 1,
+      "unigram_ce": 8.867,
+      "ppl": 7094.0
+    },
+    {
+      "l": 0,
+      "c": 6,
+      "sigma": 1,
+      "unigram_ce": 8.5444,
+      "ppl": 5138.1
+    },
+    {
+      "l": 1,
+      "c": 0,
+      "sigma": 1,
+      "unigram_ce": 8.109,
+      "ppl": 3324.1
+    },
+    {
+      "l": 1,
+      "c": 1,
+      "sigma": 1,
+      "unigram_ce": 7.7503,
+      "ppl": 2322.4
+    },
+    {
+      "l": 1,
+      "c": 2,
+      "sigma": 1,
+      "unigram_ce": 8.1084,
+      "ppl": 3322.2
+    },
+    {
+      "l": 1,
+      "c": 3,
+      "sigma": 1,
+      "unigram_ce": 8.1361,
+      "ppl": 3415.7
+    },
+    {
+      "l": 1,
+      "c": 4,
+      "sigma": 1,
+      "unigram_ce": 7.6459,
+      "ppl": 2092.1
+    },
+    {
+      "l": 1,
+      "c": 5,
+      "sigma": 1,
+      "unigram_ce": 7.9581,
+      "ppl": 2858.7
+    },
+    {
+      "l": 1,
+      "c": 6,
+      "sigma": 1,
+      "unigram_ce": 8.0118,
+      "ppl": 3016.4
+    },
+    {
+      "l": 2,
+      "c": 0,
+      "sigma": 1,
+      "unigram_ce": 8.0825,
+      "ppl": 3237.5
+    },
+    {
+      "l": 2,
+      "c": 1,
+      "sigma": 1,
+      "unigram_ce": 7.7134,
+      "ppl": 2238.2
+    },
+    {
+      "l": 2,
+      "c": 2,
+      "sigma": 1,
+      "unigram_ce": 7.876,
+      "ppl": 2633.3
+    },
+    {
+      "l": 2,
+      "c": 3,
+      "sigma": 1,
+      "unigram_ce": 8.0249,
+      "ppl": 3056.2
+    },
+    {
+      "l": 2,
+      "c": 4,
+      "sigma": 2,
+      "unigram_ce": 8.2433,
+      "ppl": 3802.0
+    },
+    {
+      "l": 2,
+      "c": 5,
+      "sigma": 2,
+      "unigram_ce": 7.8624,
+      "ppl": 2597.8
+    },
+    {
+      "l": 2,
+      "c": 6,
+      "sigma": 0,
+      "unigram_ce": 7.6263,
+      "ppl": 2051.5
+    }
+  ],
+  "manifest": {
+    "generated_at": "2027-01-01 04:39:25",
+    "code_etl_elapsed_sec": 321.9,
+    "measured_train_tokens_by_cell": {
+      "zh": {
+        "general": 263251620,
+        "books": 31280259,
+        "knowledge_sci": 115664579,
+        "code": 44588997,
+        "math_logic": 13672478,
+        "dialogue": 40875398,
+        "structured": 43866931
+      },
+      "en": {
+        "general": 140276440,
+        "books": 144951379,
+        "knowledge_sci": 96084904,
+        "code": 257587175,
+        "math_logic": 63556086,
+        "dialogue": 42055281,
+        "structured": 31520615
+      },
+      "other": {
+        "general": 16039061,
+        "books": 26400520,
+        "knowledge_sci": 9287642,
+        "code": 20107969,
+        "math_logic": 1010675,
+        "dialogue": 8437284,
+        "structured": 2544311
+      }
+    },
+    "train_total_tokens_packed": 1413059604,
+    "val_total_tokens_packed": 171729464,
+    "language_target_margins": {
+      "zh": 0.55,
+      "en": 0.4,
+      "other": 0.05
+    },
+    "content_target_margins": {
+      "general": 0.3,
+      "books": 0.2,
+      "knowledge_sci": 0.15,
+      "code": 0.1,
+      "math_logic": 0.1,
+      "dialogue": 0.1,
+      "structured": 0.05
+    },
+    "ipfp_exact_3x7": [
+      [
+        0.165,
+        0.11000000000000001,
+        0.0825,
+        0.05500000000000001,
+        0.05500000000000001,
+        0.05500000000000001,
+        0.027500000000000004
+      ],
+      [
+        0.12000000000000001,
+        0.08000000000000002,
+        0.060000000000000005,
+        0.04000000000000001,
+        0.04000000000000001,
+        0.04000000000000001,
+        0.020000000000000004
+      ],
+      [
+        0.015000000000000001,
+        0.010000000000000002,
+        0.007500000000000001,
+        0.005000000000000001,
+        0.005000000000000001,
+        0.005000000000000001,
+        0.0025000000000000005
+      ]
+    ],
+    "ipfp_exact_errors": {
+      "iterations": 1,
+      "max_row_marginal_error": 5.551115123125783e-17,
+      "max_col_marginal_error": 5.551115123125783e-17
+    },
+    "capacity_schedule_3x7": [
+      [
+        0.165,
+        0.11,
+        0.0825,
+        0.055,
+        0.055,
+        0.055,
+        0.0275
+      ],
+      [
+        0.12,
+        0.08,
+        0.06,
+        0.04,
+        0.04,
+        0.04,
+        0.02
+      ],
+      [
+        0.015,
+        0.01,
+        0.0075,
+        0.005,
+        0.005,
+        0.005,
+        0.0025
+      ]
+    ],
+    "realized_lang_marginals": {
+      "zh": 0.55,
+      "en": 0.4,
+      "other": 0.05
+    },
+    "realized_content_marginals": {
+      "general": 0.3,
+      "books": 0.2,
+      "knowledge_sci": 0.15,
+      "code": 0.1,
+      "math_logic": 0.1,
+      "dialogue": 0.1,
+      "structured": 0.05
+    },
+    "implied_epochs_at_target_2B": {
+      "zh": {
+        "general": 1.254,
+        "books": 7.033,
+        "knowledge_sci": 1.427,
+        "code": 2.467,
+        "math_logic": 8.045,
+        "dialogue": 2.691,
+        "structured": 1.254
+      },
+      "en": {
+        "general": 1.711,
+        "books": 1.104,
+        "knowledge_sci": 1.249,
+        "code": 0.311,
+        "math_logic": 1.259,
+        "dialogue": 1.902,
+        "structured": 1.269
+      },
+      "other": {
+        "general": 1.87,
+        "books": 0.758,
+        "knowledge_sci": 1.615,
+        "code": 0.497,
+        "math_logic": 9.894,
+        "dialogue": 1.185,
+        "structured": 1.965
+      }
+    },
+    "implied_epochs_at_p2_100M": {
+      "zh": {
+        "general": 0.0627,
+        "books": 0.3517,
+        "knowledge_sci": 0.0713,
+        "code": 0.1233,
+        "math_logic": 0.4023,
+        "dialogue": 0.1346,
+        "structured": 0.0627
+      },
+      "en": {
+        "general": 0.0855,
+        "books": 0.0552,
+        "knowledge_sci": 0.0624,
+        "code": 0.0155,
+        "math_logic": 0.0629,
+        "dialogue": 0.0951,
+        "structured": 0.0635
+      },
+      "other": {
+        "general": 0.0935,
+        "books": 0.0379,
+        "knowledge_sci": 0.0808,
+        "code": 0.0249,
+        "math_logic": 0.4947,
+        "dialogue": 0.0593,
+        "structured": 0.0983
+      }
+    },
+    "cap_reference": {
+      "schedule_capacity_ref_tokens": 300000000.0,
+      "max_epochs_at_sched_ref": 6.0,
+      "disabled_cells_under_unique_tokens": 500000
+    },
+    "schedule_active_buckets": 60,
+    "validation_non_empty_buckets": 62,
+    "github_distinct_repos_sampled": 415626,
+    "books_total_cataloged": 3244,
+    "books_marked_used_in_etl": 3244,
+    "books_zh_catalog_total": 411,
+    "schedule_train_tsv": "K:\\SXPL4D\\data\\schedule_train.tsv",
+    "schedule_val_tsv": "K:\\SXPL4D\\data\\schedule_val.tsv",
+    "strict_ood_structured_file": "K:\\SXPL4D\\data\\structured_gen\\structured_ood.jsonl",
+    "batch_purity": "Each training batch draws all B sequences exclusively from ONE (lang, content, sigma) physical bucket chosen via deficit accumulator matching capacity_schedule_3x7 expanded over sigma."
+  }
+}

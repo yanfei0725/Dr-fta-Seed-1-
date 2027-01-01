@@ -1,0 +1,604 @@
+{
+ "buckets": [
+  {
+   "l": 0,
+   "c": 0,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C0_S0",
+   "p": 0.057749999999999996,
+   "n_tokens": 57237722,
+   "n_docs": 252604,
+   "n_pairs": 0
+  },
+  {
+   "l": 0,
+   "c": 0,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C0_S1",
+   "p": 0.066,
+   "n_tokens": 129406108,
+   "n_docs": 283193,
+   "n_pairs": 0
+  },
+  {
+   "l": 0,
+   "c": 0,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C0_S2",
+   "p": 0.04125,
+   "n_tokens": 76607790,
+   "n_docs": 83644,
+   "n_pairs": 0
+  },
+  {
+   "l": 0,
+   "c": 1,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C1_S0",
+   "p": 0.0385,
+   "n_tokens": 4105958,
+   "n_docs": 14421,
+   "n_pairs": 0
+  },
+  {
+   "l": 0,
+   "c": 1,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C1_S1",
+   "p": 0.044000000000000004,
+   "n_tokens": 8478351,
+   "n_docs": 14665,
+   "n_pairs": 0
+  },
+  {
+   "l": 0,
+   "c": 1,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C1_S2",
+   "p": 0.0275,
+   "n_tokens": 18695950,
+   "n_docs": 14215,
+   "n_pairs": 0
+  },
+  {
+   "l": 0,
+   "c": 2,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C2_S0",
+   "p": 0.028874999999999998,
+   "n_tokens": 33390401,
+   "n_docs": 143404,
+   "n_pairs": 0
+  },
+  {
+   "l": 0,
+   "c": 2,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C2_S1",
+   "p": 0.033,
+   "n_tokens": 48526739,
+   "n_docs": 98633,
+   "n_pairs": 0
+  },
+  {
+   "l": 0,
+   "c": 2,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C2_S2",
+   "p": 0.020625,
+   "n_tokens": 33747439,
+   "n_docs": 33371,
+   "n_pairs": 0
+  },
+  {
+   "l": 0,
+   "c": 3,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C3_S0",
+   "p": 0.01925,
+   "n_tokens": 4696649,
+   "n_docs": 31552,
+   "n_pairs": 0
+  },
+  {
+   "l": 0,
+   "c": 3,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C3_S1",
+   "p": 0.022000000000000002,
+   "n_tokens": 12964614,
+   "n_docs": 43127,
+   "n_pairs": 0
+  },
+  {
+   "l": 0,
+   "c": 3,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C3_S2",
+   "p": 0.01375,
+   "n_tokens": 26927734,
+   "n_docs": 47520,
+   "n_pairs": 0
+  },
+  {
+   "l": 0,
+   "c": 4,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C4_S0",
+   "p": 0.01925,
+   "n_tokens": 661653,
+   "n_docs": 5727,
+   "n_pairs": 0
+  },
+  {
+   "l": 0,
+   "c": 4,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C4_S1",
+   "p": 0.022000000000000002,
+   "n_tokens": 3704258,
+   "n_docs": 9968,
+   "n_pairs": 0
+  },
+  {
+   "l": 0,
+   "c": 4,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C4_S2",
+   "p": 0.01375,
+   "n_tokens": 9306567,
+   "n_docs": 13417,
+   "n_pairs": 0
+  },
+  {
+   "l": 0,
+   "c": 5,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C5_S0",
+   "p": 0.01925,
+   "n_tokens": 13574333,
+   "n_docs": 84629,
+   "n_pairs": 1098
+  },
+  {
+   "l": 0,
+   "c": 5,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C5_S1",
+   "p": 0.022000000000000002,
+   "n_tokens": 10865736,
+   "n_docs": 26399,
+   "n_pairs": 0
+  },
+  {
+   "l": 0,
+   "c": 5,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C5_S2",
+   "p": 0.01375,
+   "n_tokens": 16435329,
+   "n_docs": 14626,
+   "n_pairs": 0
+  },
+  {
+   "l": 0,
+   "c": 6,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C6_S0",
+   "p": 0.009625,
+   "n_tokens": 35156340,
+   "n_docs": 237443,
+   "n_pairs": 181484
+  },
+  {
+   "l": 0,
+   "c": 6,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C6_S1",
+   "p": 0.011000000000000001,
+   "n_tokens": 4719048,
+   "n_docs": 13953,
+   "n_pairs": 9950
+  },
+  {
+   "l": 0,
+   "c": 6,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L0_C6_S2",
+   "p": 0.006875,
+   "n_tokens": 3991543,
+   "n_docs": 3824,
+   "n_pairs": 1649
+  },
+  {
+   "l": 1,
+   "c": 0,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C0_S0",
+   "p": 0.041999999999999996,
+   "n_tokens": 20379537,
+   "n_docs": 219198,
+   "n_pairs": 0
+  },
+  {
+   "l": 1,
+   "c": 0,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C0_S1",
+   "p": 0.048,
+   "n_tokens": 60598911,
+   "n_docs": 322344,
+   "n_pairs": 0
+  },
+  {
+   "l": 1,
+   "c": 0,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C0_S2",
+   "p": 0.03,
+   "n_tokens": 59297992,
+   "n_docs": 154271,
+   "n_pairs": 0
+  },
+  {
+   "l": 1,
+   "c": 1,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C1_S0",
+   "p": 0.027999999999999997,
+   "n_tokens": 18827585,
+   "n_docs": 201857,
+   "n_pairs": 0
+  },
+  {
+   "l": 1,
+   "c": 1,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C1_S1",
+   "p": 0.032,
+   "n_tokens": 42111987,
+   "n_docs": 236963,
+   "n_pairs": 0
+  },
+  {
+   "l": 1,
+   "c": 1,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C1_S2",
+   "p": 0.02,
+   "n_tokens": 84011807,
+   "n_docs": 217713,
+   "n_pairs": 0
+  },
+  {
+   "l": 1,
+   "c": 2,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C2_S0",
+   "p": 0.020999999999999998,
+   "n_tokens": 11202282,
+   "n_docs": 123706,
+   "n_pairs": 0
+  },
+  {
+   "l": 1,
+   "c": 2,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C2_S1",
+   "p": 0.024,
+   "n_tokens": 39345044,
+   "n_docs": 217503,
+   "n_pairs": 0
+  },
+  {
+   "l": 1,
+   "c": 2,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C2_S2",
+   "p": 0.015,
+   "n_tokens": 45537578,
+   "n_docs": 122501,
+   "n_pairs": 0
+  },
+  {
+   "l": 1,
+   "c": 3,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C3_S0",
+   "p": 0.013999999999999999,
+   "n_tokens": 49835917,
+   "n_docs": 415743,
+   "n_pairs": 0
+  },
+  {
+   "l": 1,
+   "c": 3,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C3_S1",
+   "p": 0.016,
+   "n_tokens": 93471395,
+   "n_docs": 414993,
+   "n_pairs": 0
+  },
+  {
+   "l": 1,
+   "c": 3,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C3_S2",
+   "p": 0.01,
+   "n_tokens": 114279863,
+   "n_docs": 264044,
+   "n_pairs": 0
+  },
+  {
+   "l": 1,
+   "c": 4,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C4_S0",
+   "p": 0.013999999999999999,
+   "n_tokens": 7453040,
+   "n_docs": 82137,
+   "n_pairs": 0
+  },
+  {
+   "l": 1,
+   "c": 4,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C4_S1",
+   "p": 0.016,
+   "n_tokens": 22669975,
+   "n_docs": 93320,
+   "n_pairs": 0
+  },
+  {
+   "l": 1,
+   "c": 4,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C4_S2",
+   "p": 0.01,
+   "n_tokens": 33433071,
+   "n_docs": 58274,
+   "n_pairs": 0
+  },
+  {
+   "l": 1,
+   "c": 5,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C5_S0",
+   "p": 0.013999999999999999,
+   "n_tokens": 5036109,
+   "n_docs": 69431,
+   "n_pairs": 0
+  },
+  {
+   "l": 1,
+   "c": 5,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C5_S1",
+   "p": 0.016,
+   "n_tokens": 6057887,
+   "n_docs": 34485,
+   "n_pairs": 0
+  },
+  {
+   "l": 1,
+   "c": 5,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C5_S2",
+   "p": 0.01,
+   "n_tokens": 30961285,
+   "n_docs": 31899,
+   "n_pairs": 0
+  },
+  {
+   "l": 1,
+   "c": 6,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C6_S0",
+   "p": 0.006999999999999999,
+   "n_tokens": 7071610,
+   "n_docs": 74766,
+   "n_pairs": 63335
+  },
+  {
+   "l": 1,
+   "c": 6,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C6_S1",
+   "p": 0.008,
+   "n_tokens": 19173625,
+   "n_docs": 110903,
+   "n_pairs": 77010
+  },
+  {
+   "l": 1,
+   "c": 6,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L1_C6_S2",
+   "p": 0.005,
+   "n_tokens": 5275380,
+   "n_docs": 10750,
+   "n_pairs": 7918
+  },
+  {
+   "l": 2,
+   "c": 0,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L2_C0_S0",
+   "p": 0.0052499999999999995,
+   "n_tokens": 1801015,
+   "n_docs": 15062,
+   "n_pairs": 0
+  },
+  {
+   "l": 2,
+   "c": 0,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L2_C0_S1",
+   "p": 0.006,
+   "n_tokens": 6273107,
+   "n_docs": 26111,
+   "n_pairs": 0
+  },
+  {
+   "l": 2,
+   "c": 0,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L2_C0_S2",
+   "p": 0.00375,
+   "n_tokens": 7964939,
+   "n_docs": 15973,
+   "n_pairs": 0
+  },
+  {
+   "l": 2,
+   "c": 1,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L2_C1_S0",
+   "p": 0.0034999999999999996,
+   "n_tokens": 3401141,
+   "n_docs": 28386,
+   "n_pairs": 0
+  },
+  {
+   "l": 2,
+   "c": 1,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L2_C1_S1",
+   "p": 0.004,
+   "n_tokens": 7714358,
+   "n_docs": 33632,
+   "n_pairs": 0
+  },
+  {
+   "l": 2,
+   "c": 1,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L2_C1_S2",
+   "p": 0.0025,
+   "n_tokens": 15285021,
+   "n_docs": 30648,
+   "n_pairs": 0
+  },
+  {
+   "l": 2,
+   "c": 2,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L2_C2_S0",
+   "p": 0.0026249999999999997,
+   "n_tokens": 1312795,
+   "n_docs": 9805,
+   "n_pairs": 0
+  },
+  {
+   "l": 2,
+   "c": 2,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L2_C2_S1",
+   "p": 0.003,
+   "n_tokens": 3711735,
+   "n_docs": 14155,
+   "n_pairs": 0
+  },
+  {
+   "l": 2,
+   "c": 2,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L2_C2_S2",
+   "p": 0.001875,
+   "n_tokens": 4263112,
+   "n_docs": 7921,
+   "n_pairs": 0
+  },
+  {
+   "l": 2,
+   "c": 3,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L2_C3_S0",
+   "p": 0.0017499999999999998,
+   "n_tokens": 4549509,
+   "n_docs": 30361,
+   "n_pairs": 0
+  },
+  {
+   "l": 2,
+   "c": 3,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L2_C3_S1",
+   "p": 0.002,
+   "n_tokens": 7820737,
+   "n_docs": 27769,
+   "n_pairs": 0
+  },
+  {
+   "l": 2,
+   "c": 3,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L2_C3_S2",
+   "p": 0.00125,
+   "n_tokens": 7737723,
+   "n_docs": 14503,
+   "n_pairs": 0
+  },
+  {
+   "l": 2,
+   "c": 4,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L2_C4_S1",
+   "p": 0.0030769230769230774,
+   "n_tokens": 238781,
+   "n_docs": 929,
+   "n_pairs": 0
+  },
+  {
+   "l": 2,
+   "c": 4,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L2_C4_S2",
+   "p": 0.001923076923076923,
+   "n_tokens": 741499,
+   "n_docs": 1342,
+   "n_pairs": 0
+  },
+  {
+   "l": 2,
+   "c": 5,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L2_C5_S2",
+   "p": 0.005,
+   "n_tokens": 8413420,
+   "n_docs": 1786,
+   "n_pairs": 0
+  },
+  {
+   "l": 2,
+   "c": 6,
+   "sigma": 0,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L2_C6_S0",
+   "p": 0.0008749999999999999,
+   "n_tokens": 1838692,
+   "n_docs": 16292,
+   "n_pairs": 8511
+  },
+  {
+   "l": 2,
+   "c": 6,
+   "sigma": 1,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L2_C6_S1",
+   "p": 0.001,
+   "n_tokens": 530186,
+   "n_docs": 2395,
+   "n_pairs": 1783
+  },
+  {
+   "l": 2,
+   "c": 6,
+   "sigma": 2,
+   "dir": "K:\\SXPL4D\\data\\buckets_train\\L2_C6_S2",
+   "p": 0.000625,
+   "n_tokens": 175433,
+   "n_docs": 377,
+   "n_pairs": 129
+  }
+ ]
+}

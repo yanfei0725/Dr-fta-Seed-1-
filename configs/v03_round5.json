@@ -1,0 +1,37 @@
+{
+  "round": "v0.3-round5",
+  "description": "G3 Fast/Slow + G1 fused curv on seg_chunks=4 with a_decay_slow init -6; memory matrix B0-B2/B3/B4 tracked separately.",
+  "base_checkpoint": "K:/SXPL4D/runs/v03_train5B/ckpt/final.sxw",
+  "base_blapo_state": "K:/SXPL4D/runs/v03_train5B/ckpt/final.blapo",
+  "start_step": 15260,
+  "tokens_offset": 500006912,
+  "seg_chunks": 4,
+  "env": {
+    "SXPL_FAST_SLOW": "1",
+    "SXPL_DELTA_GATE": "1",
+    "SXPL_CURV_AST": "1",
+    "SXPL_CURV_FUSE": "1",
+    "SXPL_A_DECAY_SLOW_INIT": "-6"
+  },
+  "g3_init": {
+    "v_split": 0.0,
+    "a_decay_slow": -6.0,
+    "a_decay_fast": -2.5
+  },
+  "optimizer": {
+    "name": "BLAPO",
+    "expected_version": 25261214,
+    "lr": 0.003,
+    "lr_ast": 0.01,
+    "min_lr_ratio": 0.2,
+    "decay": "cosine",
+    "warmup_steps": 10
+  },
+  "gates": {
+    "init_g2_loss_diff_max": 0.001,
+    "p0_pass": "25/25",
+    "model_test_exit": 0,
+    "vram_target_gb": [11.0, 13.0],
+    "note": "vram target is a research goal, not a verified result"
+  }
+}
