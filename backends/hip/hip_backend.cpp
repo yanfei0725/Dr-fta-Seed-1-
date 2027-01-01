@@ -35,6 +35,14 @@ static void gemm_bf16(rocblas_handle h, rocblas_operation ta, rocblas_operation 
                       int m, int n, int k, const void* A, rocblas_datatype at, int lda,
                       const void* B, rocblas_datatype bt, int ldb,
                       void* C, rocblas_datatype ct, int ldc, float beta_f);
+static bool tilelang_codegen_on() {
+    static const bool on = []() {
+        const char* e = std::getenv("SXPL_TILELANG");
+        return !(e && std::atoi(e) == 0);
+    }();
+    return on;
+}
+
 // ---------------- v0.4 per-shape rocBLAS solution table (gfx1100 tuning) ----------------
 // File format (one shape per line): "T N 2048 8192 2048 bf16 <solution_index> ..." (extra columns ignored).
 // Produced by scratch_lt/gemm_tune.cpp (enumerates rocblas_gemm_ex_get_solutions, screens/refines each candidate
@@ -435,7 +443,15 @@ void HipBackend::rmsnorm_bwd(Tensor dy, Tensor x, Tensor w, Tensor rstd, Tensor 
 
 void HipBackend::rational_fwd(Tensor u, Tensor a, Tensor b, Tensor g, Tensor sh, Tensor out, float den_floor) {
     int64_t C = u.shape.back(), M = u.numel() / C, G = a.shape[0];
-    sxpl_launch_rational_fwd(P16C(u), PFC(a), PFC(b), PFC(g), PFC(sh), P16(out), M, C, (int)G, den_floor, st_);
+    static const bool rat_tl_on = []() {
+        const char* e = std::getenv("SXPL_TILELANG_RAT");
+        return !(e && std::atoi(e) == 0);
+    }();
+    if (tilelang_codegen_on() && rat_tl_on) {
+        sxpl_launch_tl_rational_fwd(P16C(u), PFC(a), PFC(b), PFC(g), PFC(sh), P16(out), M, C, (int)G, den_floor, st_);
+    } else {
+        sxpl_launch_rational_fwd(P16C(u), PFC(a), PFC(b), PFC(g), PFC(sh), P16(out), M, C, (int)G, den_floor, st_);
+    }
 }
 void HipBackend::rational_bwd(Tensor dout, Tensor u, Tensor a, Tensor b, Tensor g, Tensor sh,
                               Tensor du, Tensor da, Tensor db, Tensor dg, Tensor dsh, float den_floor) {
@@ -599,7 +615,11 @@ void HipBackend::ast_edge_curv(Tensor pos, Tensor act_idx, Tensor nbr, Tensor ou
 
 void HipBackend::gate_residual_fwd(Tensor h, Tensor mr, Tensor rdn, Tensor trpre, Tensor out, float s, float rw) {
     int64_t D = h.shape.back(), M = h.numel() / D;
-    sxpl_launch_gate_residual_fwd(P16C(h), P16C(mr), P16C(rdn), P16C(trpre), P16(out), M, D, s, rw, st_);
+    if (tilelang_codegen_on()) {
+        sxpl_launch_tl_gate_residual_fwd(P16C(h), P16C(mr), P16C(rdn), P16C(trpre), P16(out), M, D, s, rw, st_);
+    } else {
+        sxpl_launch_gate_residual_fwd(P16C(h), P16C(mr), P16C(rdn), P16C(trpre), P16(out), M, D, s, rw, st_);
+    }
 }
 void HipBackend::gate_residual_bwd(Tensor dout, Tensor mr, Tensor rdn, Tensor trpre, Tensor dmr, Tensor drdn, Tensor dtrpre, float s, float rw) {
     int64_t D = dout.shape.back(), M = dout.numel() / D;
@@ -614,7 +634,11 @@ void HipBackend::delta_lerp_bwd(Tensor dout, Tensor h_old, Tensor h_k, Tensor pr
 void HipBackend::curv_add_fwd(Tensor curv, Tensor w, Tensor x, Tensor out) {
     HIP_CHECK(hipSetDevice(dev_));
     int64_t D = x.shape.back(), E = x.numel() / D;
-    sxpl_launch_curv_add_fwd(P16C(curv), P16C(w), P16C(x), P16(out), E, D, st_);
+    if (tilelang_codegen_on()) {
+        sxpl_launch_tl_curv_add_fwd(P16C(curv), P16C(w), P16C(x), P16(out), E, D, st_);
+    } else {
+        sxpl_launch_curv_add_fwd(P16C(curv), P16C(w), P16C(x), P16(out), E, D, st_);
+    }
 }
 void HipBackend::curv_add_bwd(Tensor dout, Tensor curv, Tensor dw_acc) {
     HIP_CHECK(hipSetDevice(dev_));

@@ -68,7 +68,8 @@ $hipObjs = @(
     "$outDir\basic_kernels.obj",
     "$outDir\rational_kernels.obj",
     "$outDir\folding_kernels.obj",
-    "$outDir\graph_kernels.obj"
+    "$outDir\graph_kernels.obj",
+    "$outDir\tilelang_gen_kernels.obj"
 )
 $hostCoreSrcs = @(
     "$root\src\optim\blapo.cpp",
@@ -85,6 +86,7 @@ function Build-BackendsCore {
     Build-HipObj "$root\kernels\rational\rational_kernels.hip" $hipObjs[1]
     Build-HipObj "$root\kernels\folding\folding_kernels.hip" $hipObjs[2]
     Build-HipObj "$root\kernels\propagation\graph_kernels.hip" $hipObjs[3]
+    Build-HipObj "$root\kernels\tilelang_gen\tilelang_gen_kernels.hip" $hipObjs[4]
     for ($i = 0; $i -lt $hostCoreSrcs.Count; $i++) {
         Build-HostObj $hostCoreSrcs[$i] "$outDir\$($hostCoreNames[$i]).obj"
     }

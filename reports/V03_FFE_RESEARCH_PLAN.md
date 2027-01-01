@@ -129,3 +129,12 @@
 - **设备坑**：本机 HIP 设备 0 是核显 gfx1036，设备 1 才是 RX 7900 XT（gfx1100）；gfx1100 kernel 在设备 0 报 `209 no kernel image is available`。环境内 torch 是 2.16.0+cpu，绕过 torch 适配器用 `tvm_ffi.load_module(executable.so)` + `tvm.runtime.empty(..., tvm.device("rocm",1))` 执行。
 - **结果**：`smoke3.py` `COMPILE_OK 2.44s`（生成含 gfx1100 hsaco 的 `executable.so`）；`smoke5.py` `RUN_OK [3.0, 3.0, 3.0, 3.0, 3.0, 3.0]`。TileLang 门禁解除，下一步是把 RPU 前向写成 TileLang kernel 与手写 `k_*` 做 A/B（需避开占显存的训练进程）。
 - **RPU 前向 A/B（2027-01-01 23:20，`scratch_lt/tilelang_rpu/ab/RESULT.md`）**：真实形状 M=8192/D=768、E=294912/DC=64，BF16；手写 HIP 逐字复制 vs TileLang：gate_residual 0.0580→0.0305ms（1.90×）、delta_lerp 0.0541→0.0351ms（1.54×）、curv_add 0.1095→0.1040ms（1.05×），三者在 6.29M/6.29M/18.87M 元素上全部逐位一致（mismatch=0）。换算 step 级：gate_residual 64 次 + curv_add 16 次 ≈ 1.85ms/step，仅占 ~0.17%（elementwise 占比小）；delta_lerp 当前 FAST_SLOW=1 不走。要更大收益需 TileLang 化重 kernel（rational/AST SpMM/GEMM 融合）并接入 C++ 训练路径。
+
+## 10. TileLang codegen 接入 C++ 训练路径（2027-01-01 23:45，默认开启）
+
+- 新增 `kernels/tilelang_gen/tilelang_gen_kernels.hip`：TileLang 生成的 `gate_residual_kernel`、`curv_add_kernel` 与 rational 前向模板（`tl_rat_fwd_kernel<C,G,BLOCKS>`），配套 `sxpl_launch_tl_*` 与手写回退；`scripts/build.ps1` 的 `hipObjs` 已加入该目标，`include/core/hip_kernel_api.h` 加声明。
+- `HipBackend` 默认开启：`SXPL_TILELANG=0` 关闭全部 TileLang 路径；`SXPL_TILELANG_RAT=0` 单独关闭 rational 前向（保留 elementwise）。
+- rational 前向 A/B（`scratch_lt/tilelang_rpu/ab/bench_rat_{hip,tl}.py`）：rat_sx(8192,768,G24) 0.0855→0.0768ms（1.11×）、rat_sxA(8192,2048,G64) 0.2007→0.1213ms（1.65×）、rat_ev(32768,640,G20) 0.2380→0.2212ms（1.08×）。
+- **数值口径说明（单独汇报）**：elementwise 两个 kernel 与手写**逐位一致**；rational 前向用 `1/sqrtf` 替代手写的 `rsqrtf`，导致约 0.01% 元素差 1 个 bf16 ULP（maxdiff 0.03125），非逐位一致。P0 25/25、model_gates 通过；20 步训练 loss 差异在训练固有噪声内（同配置重跑也有 1e-4 抖动）。若要求严格逐位热启动一致，用 `SXPL_TILELANG_RAT=0`。
+- **端到端 20 步 A/B**（从 ckpt_step17500，同配置，取 18 步中位数）：全开 step **1035.95ms**（fwd 332.8ms） vs 全关 **1047.65ms**（fwd 339.7ms）→ **-11.7ms/step（1.12%）**，fwd -6.9ms（2.03%）。VRAM 13.53GB 不变。
+- 尚未做：rational 反向（手写 0.096–0.393ms/次，含共享内存规约与原子加）、AST SpMM（3 kernel 合计 3.65ms/chunk ≈ 58ms/step）、GEMM 融合（rocBLAS 解表已占 527ms/step）。

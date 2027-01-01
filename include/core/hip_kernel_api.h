@@ -71,6 +71,16 @@ void sxpl_launch_curv_add_fwd(const uint16_t* curv, const uint16_t* w, const uin
 void sxpl_launch_curv_add_bwd(const uint16_t* dout, const uint16_t* curv, float* dw_acc,
                               int64_t E, int64_t D, hipStream_t st);
 
+// TileLang-generated codegen kernels (default ON; SXPL_TILELANG=0 disables in HipBackend)
+void sxpl_launch_tl_gate_residual_fwd(const uint16_t* h, const uint16_t* mr, const uint16_t* rdn,
+                                      const uint16_t* trpre, uint16_t* out, int64_t M, int64_t D,
+                                      float s, float rw, hipStream_t st);
+void sxpl_launch_tl_curv_add_fwd(const uint16_t* curv, const uint16_t* w, const uint16_t* x,
+                                 uint16_t* out, int64_t E, int64_t D, hipStream_t st);
+void sxpl_launch_tl_rational_fwd(const uint16_t* u, const float* a_g, const float* b_g,
+                                 const float* gamma, const float* shift, uint16_t* out,
+                                 int64_t M, int64_t C, int G, float den_floor, hipStream_t st);
+
 // v0.4 G3 Fast/Slow dual-bank state update (fused): S_new = lam_s*S_old + beta*(1-g)*e, F_new = lam_f*F_old + beta*g*e,
 // e = h_k - (S_old + F_old), beta = bf16(sigmoid(pre)), g = tanh(v_split[d]), lam_* = 1 - sigmoid(a_*[d]).
 void sxpl_launch_dual_update_fwd(const uint16_t* S_old, const uint16_t* F_old, const uint16_t* h_k, const uint16_t* pre,
