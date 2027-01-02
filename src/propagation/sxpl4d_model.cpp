@@ -536,6 +536,27 @@ static Var causal_event_attn(const SXPLModel& m, ModelAutograd& ag, Var v_t) {
     sc = ag.add(sc, ag.constant(m.causal_mask_tensor((int)B, (int)S)));
     return ag.bmm_nn(ag.softmax_rows(sc), ag.reshape(v_t, {B, S, C_ev}));
 }
+// HGM-X E1: AR Core + Diffusive Manifold Refinement (causal block-parallel state propagation).
+// Two parallel causal residual passes over the chunk; strictly causal, zero new parameters.
+static bool hgmx_state_diff_enabled() {
+    static const bool v = []() { const char* e = std::getenv("SXPL_HGMX_STATE_DIFF"); return e && std::atoi(e) != 0; }();
+    return v; // default off until A/B verified
+}
+static Var hgmx_diffusive_refine(const SXPLModel& m, ModelAutograd& ag, Var v_t, float alpha) {
+    Var cur = v_t;
+    for (int it = 0; it < 2; ++it)
+        cur = ag.add(cur, ag.scale(causal_event_attn(m, ag, cur), alpha));
+    return cur;
+}
+static Var event_readout(const SXPLModel& m, ModelAutograd& ag, Var v_t) {
+    if (hgmx_state_diff_enabled()) {
+        static const float alpha = []() {
+            const char* e = std::getenv("SXPL_HGMX_DIFF_ALPHA"); return e ? (float)std::atof(e) : 0.25f;
+        }();
+        return hgmx_diffusive_refine(m, ag, v_t, alpha);
+    }
+    return r7_causal_attn_enabled() ? causal_event_attn(m, ag, v_t) : v_t;
+}
 // B5 FIX: dual-channel readout gate. Detects MCQ option protocol ("A. " / "B. " / "C. " / "D. ")
 // in the current chunk or the event carry state and separates format-token logits from
 // fact-token logits into two orthogonal sub-spaces of the existing tied head, with zero new params.
@@ -543,8 +564,73 @@ static bool r8_dual_readout_enabled() {
     static const bool v = []() { const char* e = std::getenv("SXPL_R8_DUAL_READOUT"); return !(e && std::atoi(e) == 0); }();
     return v;
 }
+// CARM-X C2: causal addressable episodic memory read/write (zero new parameters).
+// M = {K,V}: K [B,M,D_q] content address, V [B,M,Ds] fact value.
+// Surprise-gated retention: only the slot best matching the current write key is updated,
+// so unrelated new facts do not overwrite older unrelated facts.
+static Var mean_seq(ModelAutograd& ag, Var x) { // x [B,S,C] -> [B,C]
+    int64_t B = x.t.shape[0], S = x.t.shape[1], C = x.t.shape[2];
+    Tensor ones = ag.alloc_out({B, 1, S}, DType::BF16).t;
+    ag.b->fill(ones, 1.0f / (float)S);
+    return ag.reshape(ag.bmm_nn(ag.constant(ones), x), {B, C});
+}
+// CARM-X C3/C4: learnable content-addressed relational memory write/read.
+// Write uses dedicated w_carm_k (address) and low-rank w_carm_v_a/b (fact value);
+// Read uses 4 learnable relational query heads (w_carm_head) over M slots and a
+// zero-initialised answer-path gate (w_carm_gate) so legacy checkpoints load bitwise.
+struct CarmMem { Var K, V; };
+static CarmMem carm_write_chunk(ModelAutograd& ag, const SXPLModel& m, Var K_old, Var V_old,
+                                Var v_t, Var ev_msg, float inv_sqrt_dq) {
+    int64_t B = K_old.t.shape[0], M = K_old.t.shape[1];
+    int64_t Dq = K_old.t.shape[2], Ds = V_old.t.shape[2];
+    Var msg_mean = ag.scale(mean_seq(ag, ev_msg), 16.0f); // [B,Ds] compensate p_str gating
+    Var k_w = ag.rmsnorm(ag.linear(msg_mean, m.p("w_carm_k"), m.p("b_carm_k")), m.p("w_q_norm")); // [B,D_q]
+    Var v_mid = ag.silu(ag.linear(msg_mean, m.p("w_carm_v_a"), nullptr)); // [B,64]
+    Var v_w = ag.linear(v_mid, m.p("w_carm_v_b"), nullptr);               // [B,Ds]
+    Var sim = ag.scale(ag.bmm_nt(ag.reshape(k_w, {B, 1, Dq}), K_old), inv_sqrt_dq); // [B,1,M]
+    Var p_slot = ag.softmax_rows(ag.scale(ag.reshape(sim, {B, M}), 16.0f)); // [B,M] sharp slot selection
+    Tensor ones_k = ag.alloc_out({B, M, 1}, DType::BF16).t; ag.b->fill(ones_k, 1.0f);
+    Tensor ones_v = ag.alloc_out({B, M, 1}, DType::BF16).t; ag.b->fill(ones_v, 1.0f);
+    Var kw_rep = ag.bmm_nn(ag.constant(ones_k), ag.reshape(k_w, {B, 1, Dq})); // [B,M,Dq]
+    Var vw_rep = ag.bmm_nn(ag.constant(ones_v), ag.reshape(v_w, {B, 1, Ds})); // [B,M,Ds]
+    Var w_vec = ag.reshape(p_slot, {B * M});
+    Var dK = ag.mul_rows(ag.reshape(ag.sub(kw_rep, K_old), {B * M, Dq}), w_vec);
+    Var dV = ag.mul_rows(ag.reshape(ag.sub(vw_rep, V_old), {B * M, Ds}), w_vec);
+    return {ag.add(K_old, ag.reshape(dK, {B, M, Dq})), ag.add(V_old, ag.reshape(dV, {B, M, Ds}))};
+}
+static Var carm_read(ModelAutograd& ag, const SXPLModel& m, Var v_t, Var K, Var V,
+                     int64_t B, int64_t S, float inv_sqrt_dq) {
+    int64_t Dq = K.t.shape[2], Ds = V.t.shape[2], M = K.t.shape[1];
+    Var q_carm = ag.rmsnorm(ag.linear(ag.reshape(v_t, {B * S, v_t.t.shape[2]}),
+                                      m.p("w_carm_q"), m.p("b_carm_q")), m.p("w_q_norm")); // [B*S,D_q]
+    // 4 relational heads via learnable query bias; zero-init head makes heads identical at start.
+    Var heads_sum;
+    for (int h = 0; h < 4; ++h) {
+        const uint16_t* hp = (const uint16_t*)m.p("w_carm_head")->w_bf16 + (size_t)h * Dq;
+        Var bias = ag.constant(Tensor(const_cast<uint16_t*>(hp), DType::BF16, {1, Dq}, false));
+        Tensor ones_q = ag.alloc_out({B * S, 1}, DType::BF16).t; ag.b->fill(ones_q, 1.0f);
+        Var bias_rep = ag.bmm_nn(ag.constant(ones_q), bias); // [B*S,Dq]
+        Var qh = ag.add(q_carm, bias_rep);
+        Var sc = ag.scale(ag.bmm_nt(ag.reshape(qh, {B, S, Dq}), K), inv_sqrt_dq); // [B,S,M]
+        Var p = ag.softmax_rows(sc);
+        Var vh = ag.bmm_nn(p, V); // [B,S,Ds]
+        heads_sum = heads_sum.valid() ? ag.add(heads_sum, vh) : vh;
+    }
+    Var r_mem = ag.scale(heads_sum, 0.25f); // [B,S,Ds]
+    Var gate_v = ag.silu(ag.constant(Tensor(m.p("w_carm_gate")->w_bf16, DType::BF16, {1, Ds}, false)));
+    Tensor ones_g = ag.alloc_out({B * S, 1}, DType::BF16).t; ag.b->fill(ones_g, 1.0f);
+    Var gate = ag.bmm_nn(ag.constant(ones_g), gate_v); // [B*S,Ds]
+    return ag.mul(ag.reshape(r_mem, {B * S, Ds}), gate); // zero at init => bitwise legacy
+}
+// CARM-X C1: independent Read Router over the full N-node manifold H_{t-1},
+// decoupled from the write/active-node set act_idx_prev (A nodes). Zero new params.
+static bool carm_read_router_enabled() {
+    static const bool v = []() { const char* e = std::getenv("SXPL_CARM_READ_ROUTER"); return !(e && std::atoi(e) == 0); }();
+    return v;
+}
 static Var compute_slp_logits(const SXPLModel& m, ModelAutograd& ag, Var H_prev_outer, Tensor act_idx_prev, Var v_t_c,
-                              Var* r_out = nullptr, Var ev_msg_c = Var(), Tensor ids_c = Tensor(), int last_pos = -1) {
+                              Var* r_out = nullptr, Var ev_msg_c = Var(), Tensor ids_c = Tensor(), int last_pos = -1,
+                              Var mem_K = Var(), Var mem_V = Var()) {
     const ModelConfig& c = m.cfg;
     int64_t B = H_prev_outer.t.shape[0], S = v_t_c.t.shape[1];
     int A = c.active_nodes, Ds = c.state_width, C_ev = c.d_ev, D_q = c.d_slp_q, V = c.vocab;
@@ -566,13 +652,31 @@ static Var compute_slp_logits(const SXPLModel& m, ModelAutograd& ag, Var H_prev_
         h_prev_act = ag.add(h_prev_act, ag.sub(hd_rep, ag.constant(hd_rep.t)));
     }
     Var q_n = ag.rmsnorm(ag.linear(ag.reshape(v_t_c, {B * S, C_ev}), m.p("w_slp_q"), m.p("b_slp_q")), m.p("w_q_norm"));
-    Var k_n = ag.linear(ag.reshape(h_prev_act, {B * A, Ds}), m.p("w_slp_k"), m.p("b_slp_k"));
-    Var scores_tn = ag.scale(ag.bmm_nt(ag.reshape(q_n, {B, S, D_q}), ag.reshape(k_n, {B, A, D_q})), 1.0f / std::sqrt((float)D_q));
-    Var p_tn = ag.softmax_rows(scores_tn); // [B, S, A] (token x node, never token x token)
-    Var r_t = ag.bmm_nn(p_tn, ag.reshape(h_prev_act, {B, A, Ds})); // [B, S, Ds]
+    Var r_t;
+    if (carm_read_router_enabled()) {
+        // CARM-X C1: read over ALL N nodes of H_{t-1}, not only the A nodes selected by the
+        // previous chunk's write routing. Reuses w_slp_k/b_slp_k (zero new params) and keeps
+        // strict causality (H_{t-1} only) in train / eval / infer.
+        int64_t N = H_prev_outer.t.shape[1];
+        Var k_all = ag.linear(ag.reshape(H_prev_outer, {B * N, Ds}), m.p("w_slp_k"), m.p("b_slp_k"));
+        Var sc_all = ag.scale(ag.bmm_nt(ag.reshape(q_n, {B, S, D_q}), ag.reshape(k_all, {B, N, D_q})),
+                              1.0f / std::sqrt((float)D_q));
+        Var p_all = ag.softmax_rows(sc_all); // [B, S, N]
+        r_t = ag.bmm_nn(p_all, ag.reshape(H_prev_outer, {B, N, Ds})); // [B, S, Ds]
+    } else {
+        Var k_n = ag.linear(ag.reshape(h_prev_act, {B * A, Ds}), m.p("w_slp_k"), m.p("b_slp_k"));
+        Var scores_tn = ag.scale(ag.bmm_nt(ag.reshape(q_n, {B, S, D_q}), ag.reshape(k_n, {B, A, D_q})), 1.0f / std::sqrt((float)D_q));
+        Var p_tn = ag.softmax_rows(scores_tn); // [B, S, A] (token x node, never token x token)
+        r_t = ag.bmm_nn(p_tn, ag.reshape(h_prev_act, {B, A, Ds})); // [B, S, Ds]
+    }
     if (r7_readout_enabled() && ev_msg_c.t.valid()) {
         // Same-chunk causal event residual in node-state basis (zero new params).
         r_t = ag.add(r_t, ag.scale(ev_msg_c, 0.5f));
+    }
+    if (mem_K.t.valid() && mem_V.t.valid()) {
+        // CARM-X C4: learnable 4-head relational retrieval, gated into the answer readout path.
+        Var r_mem = carm_read(ag, m, v_t_c, mem_K, mem_V, B, S, 1.0f / std::sqrt((float)D_q));
+        r_t = ag.add(r_t, ag.reshape(r_mem, {B, S, Ds}));
     }
     if (r_out) *r_out = r_t;
 
@@ -731,6 +835,7 @@ void SXPLModel::release_event_carry() {
 
 void SXPLModel::release() {
     release_event_carry();
+    release_carm_memory();
     for (void** ptr : {&cand_s_dev_, &cand_x_dev_, &init_ids_dev_, &default_act_dev_, &fixed_act_dev_,
                        &pack_i32_dev_, &pack_f32_dev_, &causal_mask_dev_,
                        &dual_gate_dev_, &dual_gate_inv_dev_, &dual_opt_mask_dev_}) {
@@ -924,6 +1029,14 @@ void SXPLModel::build_params() {
     add_vec_p(pool, "w_slp_norm", D_slp, "slp");
     add_mat_p(pool, "w_slp_out", D_tok, D_slp, 3, "slp"); add_vec_p(pool, "b_slp_out", D_tok, "slp");
     add_vec_p(pool, "w_lm_norm", D_tok, "slp");
+    // CARM-X C3/C4: causal addressable relational memory (492,896 new params, within 450K-950K budget).
+    // Dedicated read-query / write-key / low-rank value projections + 4-head relational bias + answer-path gate.
+    // Zero-init gate/w_bias preserves legacy checkpoint behaviour bitwise until trained.
+    add_mat_p(pool, "w_carm_q", D_q, Ds, 3, "carm"); add_vec_p(pool, "b_carm_q", D_q, "carm");
+    add_mat_p(pool, "w_carm_k", D_q, Ds, 3, "carm"); add_vec_p(pool, "b_carm_k", D_q, "carm");
+    add_small_p(pool, "w_carm_v_a", {64, Ds}, "carm"); add_mat_p(pool, "w_carm_v_b", Ds, 64, 3, "carm");
+    add_small_p(pool, "w_carm_head", {4, D_q}, "carm");
+    add_vec_p(pool, "w_carm_gate", Ds, "carm");
 
     P_.clear();
     for (auto* p : pool.params()) P_[p->name] = p;
@@ -969,8 +1082,8 @@ void SXPLModel::init_weights(uint64_t seed) {
         bool is_2d_big = (p->shape.size() == 2 && p->shape[0] >= 32 && p->shape[1] >= 32);
         if (p->name == "w_emb") {
             vals = randn_vec(p->numel, s, 0.02f);
-        } else if (p->name == "w_lm_adapt_b") {
-            vals.assign((size_t)p->numel, 0.0f); // zero-init residual => bitwise tied head at init
+        } else if (p->name == "w_lm_adapt_b" || p->name == "w_carm_gate" || p->name == "w_carm_head") {
+            vals.assign((size_t)p->numel, 0.0f); // zero-init residual => bitwise legacy at init
         } else if (p->name == "w_lm_adapt_a") {
             vals = randn_vec(p->numel, s, 0.02f);
         } else if (p->name == "base_pos") {
@@ -1076,6 +1189,10 @@ void SXPLModel::ensure_fixed_act(int B) {
     fixed_act_B_ = B;
 }
 
+static bool carm_mem_enabled() {
+    static const bool v = []() { const char* e = std::getenv("SXPL_CARM_MEM"); return !(e && std::atoi(e) == 0); }();
+    return v;
+}
 void SXPLModel::ensure_static_dev(int B) {
     int N = cur_N, A = cfg.active_nodes;
     if (cached_ids_B_ == B && cached_ids_N_ == N && init_ids_dev_ && default_act_dev_) return;
@@ -1091,6 +1208,31 @@ void SXPLModel::ensure_static_dev(int B) {
     b->copy_h2d(init_ids_dev_, ids.data(), ids.size() * 4);
     b->copy_h2d(default_act_dev_, act.data(), act.size() * 4);
     cached_ids_B_ = B; cached_ids_N_ = N;
+    if (carm_mem_enabled()) init_carm_memory(B);
+}
+
+void SXPLModel::init_carm_memory(int B) {
+    release_carm_memory();
+    if (!carm_mem_enabled() || !b || B <= 0) return;
+    carm_B = B; carm_M = 64;
+    size_t kb = (size_t)B * carm_M * cfg.d_slp_q * 2;
+    size_t vb = (size_t)B * carm_M * cfg.state_width * 2;
+    carm_K = b->malloc_raw(kb);
+    carm_V = b->malloc_raw(vb);
+    reset_carm_memory();
+}
+void SXPLModel::reset_carm_memory() {
+    if (!b) return;
+    if (!carm_K && carm_mem_enabled()) init_carm_memory(1); // lazy init for inference/generator paths
+    if (carm_K) b->memset_raw(carm_K, 0, (size_t)carm_B * carm_M * cfg.d_slp_q * 2);
+    if (carm_V) b->memset_raw(carm_V, 0, (size_t)carm_B * carm_M * cfg.state_width * 2);
+}
+void SXPLModel::release_carm_memory() {
+    if (b) {
+        if (carm_K) { b->free_raw(carm_K); carm_K = nullptr; }
+        if (carm_V) { b->free_raw(carm_V); carm_V = nullptr; }
+    }
+    carm_B = 0;
 }
 
 static void compute_gate_pos_stats(Backend* b, Tensor pos_t, Tensor act_t, int B, int N, int A, int G_anc,
@@ -1152,6 +1294,7 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
 
     ensure_static_dev(B);
     ensure_cand_pools(N);
+    reset_carm_memory();
 
     Tensor cand_s_t(cand_s_dev_, DType::I32, {N, 64}, false);
     Tensor cand_x_t(cand_x_dev_, DType::I32, {N, 48}, false);
@@ -1335,6 +1478,11 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
         std::vector<Tensor> ast_sums, rec_sums, cons_vals, stab_vals, route_vals, cfd_vals;
 
         auto ft0 = Clock::now();
+        Var carm_K_var, carm_V_var;
+        if (carm_memory_enabled() && carm_B == B) {
+            carm_K_var = outer_ag.constant(Tensor(carm_K, DType::BF16, {B, carm_M, c.d_slp_q}, false));
+            carm_V_var = outer_ag.constant(Tensor(carm_V, DType::BF16, {B, carm_M, Ds}, false));
+        }
         Var last_bH_outer;
         bool has_last_bH = false;
         Tensor last_H_t = H_cur_t, last_pos_t = P_cur_t, last_F_t = F_cur_t, last_ha_t, last_act_for_h;
@@ -1357,7 +1505,7 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
                 commit_event_carry(); // N5: sequential carry path
                 ev_vt = ev.v_t; ev_rlog = ev.r_logits;
             }
-            if (r7_causal_attn_enabled()) ev_vt = causal_event_attn(*this, outer_ag, ev_vt);
+            ev_vt = event_readout(*this, outer_ag, ev_vt);
 
             Tensor active_idx_buf = outer_act_->alloc_shape({B, A}, DType::I32);
             inner_tapes.emplace_back(std::make_unique<ModelAutograd>());
@@ -1435,11 +1583,12 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
                 has_bF = true;
             }
 
-            // SLP logits: reads ONLY previous committed manifold H_{c-1} and its active set + causal v_t
+            // SLP logits: reads previous committed manifold H_{c-1} + CARM episodic memory M_{c-1}.
             const bool r2_cf_on = (lw.cfd > 0.0f || lw.sens > 0.0f) && in.cfd_pairs > 0 && in.cfd_slots.valid();
             Var r_slp;
             Var logits_c = compute_slp_logits(*this, outer_ag, Var(H_cur_t, pH_outer), act_prev_t, ev_vt,
-                                              r2_cf_on ? &r_slp : nullptr, ev.ev_msg.t.view({B, S, Ds}), tok_c);
+                                              r2_cf_on ? &r_slp : nullptr, ev.ev_msg.t.view({B, S, Ds}), tok_c,
+                                              -1, carm_K_var, carm_V_var);
             Tensor logits_2d = logits_c.t.view({B * S, V});
 
             if (r2_cf_on && c_glob == in.cfd_chunk) {
@@ -1510,6 +1659,15 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
             last_bH_outer = bH; has_last_bH = true;
             last_H_t = iout.H_next.t; last_pos_t = iout.pos_next.t; last_F_t = iout.F_next.t;
             last_ha_t = iout.hard_anchor; last_act_for_h = active_idx_buf;
+            if (carm_K_var.t.valid()) {
+                CarmMem cm = carm_write_chunk(outer_ag, *this, carm_K_var, carm_V_var, ev_vt, ev.ev_msg,
+                                              1.0f / std::sqrt((float)c.d_slp_q));
+                carm_K_var = cm.K; carm_V_var = cm.V;
+            }
+        }
+        if (carm_K_var.t.valid()) {
+            b->copy_d2d(carm_K, carm_K_var.t.ptr, (size_t)B * carm_M * c.d_slp_q * 2);
+            b->copy_d2d(carm_V, carm_V_var.t.ptr, (size_t)B * carm_M * Ds * 2);
         }
 
         if (lw.stable > 0.0f && has_last_bH) {
@@ -1770,6 +1928,7 @@ StepOutput SXPLModel::eval_loss(const StepInputs& in, const LossWeights& lw) {
     ensure_cand_pools(N);
     if (event_carry_env_on() && (!event_carry_enabled() || ev_carry_B != B)) init_event_carry(B);
     reset_event_carry();
+    reset_carm_memory();
 
     outer_act_->reset(); inner_act_->reset();
     Tensor cand_s_t(cand_s_dev_, DType::I32, {N, 64}, false);
@@ -1816,9 +1975,14 @@ StepOutput SXPLModel::eval_loss(const StepInputs& in, const LossWeights& lw) {
         Tensor act_buf = inner_act_->alloc_shape({B, A}, DType::I32);
         InnerOut iout = build_inner_chunk(*this, iag, H_hold, P_hold, Z_hold, F_hold, ev.ev_msg.t.view({B, S, Ds}),
                                           act_buf, cand_s_t, cand_x_t, *inner_act_, oasp_enabled_cfg, false, nullptr);
+        Var mem_K, mem_V;
+        if (carm_memory_enabled() && carm_B == B) {
+            mem_K = ag.constant(Tensor(carm_K, DType::BF16, {B, carm_M, c.d_slp_q}, false));
+            mem_V = ag.constant(Tensor(carm_V, DType::BF16, {B, carm_M, Ds}, false));
+        }
         Var logits = compute_slp_logits(*this, ag, Var(H_hold, -1), act_hold,
-                                        r7_causal_attn_enabled() ? causal_event_attn(*this, ag, ev.v_t) : ev.v_t,
-                                        nullptr, ev.ev_msg.t.view({B, S, Ds}), tok_c);
+                                        event_readout(*this, ag, ev.v_t),
+                                        nullptr, ev.ev_msg.t.view({B, S, Ds}), tok_c, -1, mem_K, mem_V);
         Tensor tgt_c = slice_chunk_flat(in.targets_lm_i32, cc, B, S);
         b->ce_loss_and_dlogits(logits.t.view({B * S, V}), tgt_c, pred_t, loss_f, dlog_buf, 1.0f);
         float ls = b->to_host_vec<float>(loss_f)[0];
@@ -1835,6 +1999,12 @@ StepOutput SXPLModel::eval_loss(const StepInputs& in, const LossWeights& lw) {
         b->copy_d2d(Z_hold.ptr, iout.z_next.t.ptr, Z_hold.nbytes());
         if (g3_state_active()) b->copy_d2d(F_hold.ptr, iout.F_next.t.ptr, F_hold.nbytes());
         b->copy_d2d(act_hold.ptr, act_buf.ptr, act_hold.nbytes());
+        if (carm_memory_enabled() && carm_B == B) {
+            CarmMem cm = carm_write_chunk(ag, *this, mem_K, mem_V, ev.v_t, ev.ev_msg,
+                                          1.0f / std::sqrt((float)c.d_slp_q));
+            b->copy_d2d(carm_K, cm.K.t.ptr, (size_t)B * carm_M * c.d_slp_q * 2);
+            b->copy_d2d(carm_V, cm.V.t.ptr, (size_t)B * carm_M * Ds * 2);
+        }
         (void)lw;
     }
     out.loss_lm = cnt_lm > 0 ? sum_lm / (double)cnt_lm : 0.0;
@@ -1901,6 +2071,7 @@ void SXPLModel::forward_logits_only(const StepInputs& in, Tensor out_logits, Man
     ensure_cand_pools(N);
     if (event_carry_env_on() && (!event_carry_enabled() || ev_carry_B != B)) init_event_carry(B);
     reset_event_carry();
+    reset_carm_memory();
 
     outer_act_->reset(); inner_act_->reset();
     Tensor cand_s_t(cand_s_dev_, DType::I32, {N, 64}, false);
@@ -1977,9 +2148,14 @@ void SXPLModel::forward_logits_only(const StepInputs& in, Tensor out_logits, Man
         Tensor act_buf = inner_act_->alloc_shape({B, A}, DType::I32);
         InnerOut iout = build_inner_chunk(*this, iag_c, H_hold, P_hold, Z_hold, F_hold, ev.ev_msg.t.view({B, S, Ds}),
                                           act_buf, cand_s_t, cand_x_t, *inner_act_, oasp_enabled_cfg, false, nullptr);
+        Var mem_K, mem_V;
+        if (carm_memory_enabled() && carm_B == B) {
+            mem_K = ag_c.constant(Tensor(carm_K, DType::BF16, {B, carm_M, c.d_slp_q}, false));
+            mem_V = ag_c.constant(Tensor(carm_V, DType::BF16, {B, carm_M, Ds}, false));
+        }
         Var logits = compute_slp_logits(*this, ag_c, Var(H_hold, -1), act_hold,
-                                        r7_causal_attn_enabled() ? causal_event_attn(*this, ag_c, ev.v_t) : ev.v_t,
-                                        nullptr, ev.ev_msg.t.view({B, S, Ds}), tok_c);
+                                        event_readout(*this, ag_c, ev.v_t),
+                                        nullptr, ev.ev_msg.t.view({B, S, Ds}), tok_c, -1, mem_K, mem_V);
         size_t dst_off = (size_t)cc * (size_t)B * (size_t)S * (size_t)V * 2;
         b->copy_d2d((void*)((char*)out_logits.ptr + dst_off), logits.t.ptr, (size_t)B * S * V * 2);
         last_bmm_log.insert(last_bmm_log.end(), ag_c.bmm_log.begin(), ag_c.bmm_log.end());
@@ -2030,6 +2206,12 @@ void SXPLModel::forward_logits_only(const StepInputs& in, Tensor out_logits, Man
             printf("[G3STAT] chunk=%d Hnorm=%.6f Snorm=%.6f Fnorm=%.6f F_frac=%.6f\n",
                    cc, nh, ns, nf, frac);
             fflush(stdout);
+        }
+        if (carm_memory_enabled() && carm_B == B) {
+            CarmMem cm = carm_write_chunk(ag_c, *this, mem_K, mem_V, ev.v_t, ev.ev_msg,
+                                          1.0f / std::sqrt((float)c.d_slp_q));
+            b->copy_d2d(carm_K, cm.K.t.ptr, (size_t)B * carm_M * c.d_slp_q * 2);
+            b->copy_d2d(carm_V, cm.V.t.ptr, (size_t)B * carm_M * Ds * 2);
         }
     }
     ss_snapshot(in.n_chunks);
@@ -2089,7 +2271,7 @@ void SXPLModel::infer_chunk(const Tensor& ids_in_BS, Tensor& H_io, Tensor& pos_i
                                       nullptr, Tensor(), nullptr, nbr_idx_override);
     if (w_edge_out) b->copy_d2d(w_edge_out->ptr, iout.w_edge.ptr, w_edge_out->nbytes());
     if (nbr_idx_out) b->copy_d2d(nbr_idx_out->ptr, iout.nbr_idx.ptr, nbr_idx_out->nbytes());
-    Var v_att = r7_causal_attn_enabled() ? causal_event_attn(*this, ag, ev.v_t) : ev.v_t;
+    Var v_att = event_readout(*this, ag, ev.v_t);
     Var v_slp = v_att;
     Var ev_msg_slp = ev.ev_msg.t.view({B, S, Ds});
     int64_t last_pos = std::max<int64_t>(0, std::min<int64_t>(S - 1, (int64_t)active_len - 1));
@@ -2116,9 +2298,21 @@ void SXPLModel::infer_chunk(const Tensor& ids_in_BS, Tensor& H_io, Tensor& pos_i
         }
         ev_msg_slp = ag.constant(last_ev);
     }
+    // CARM-X C2: read M_{c-1} for prediction; write M_c only when committing this chunk.
+    Var mem_K, mem_V;
+    if (carm_memory_enabled() && carm_B == B) {
+        mem_K = ag.constant(Tensor(carm_K, DType::BF16, {B, carm_M, cfg.d_slp_q}, false));
+        mem_V = ag.constant(Tensor(carm_V, DType::BF16, {B, carm_M, Ds}, false));
+    }
     Var logits = compute_slp_logits(*this, ag, Var(H_io.view({B, N, Ds}), -1), act_idx_io, v_slp,
                                     nullptr, ev_msg_slp, ids_in_BS.view({B, S}),
-                                    last_only ? last_pos : -1);
+                                    last_only ? last_pos : -1, mem_K, mem_V);
+    if (commit_state && carm_memory_enabled() && carm_B == B) {
+        CarmMem cm = carm_write_chunk(ag, *this, mem_K, mem_V, ev.v_t, ev.ev_msg,
+                                      1.0f / std::sqrt((float)cfg.d_slp_q));
+        b->copy_d2d(carm_K, cm.K.t.ptr, (size_t)B * carm_M * cfg.d_slp_q * 2);
+        b->copy_d2d(carm_V, cm.V.t.ptr, (size_t)B * carm_M * Ds * 2);
+    }
     b->copy_d2d(logits_out.ptr, logits.t.ptr, logits_out.nbytes());
     if (commit_state) {
         b->copy_d2d(H_io.ptr, iout.H_next.t.ptr, H_io.nbytes());

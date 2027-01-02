@@ -583,6 +583,7 @@ public:
         state_arena->reset();
         m.make_initial_state_tensors(1, *state_arena, H_s, pos_s, z_s, act_s, F_s, m.cur_N);
         m.reset_event_carry(); // N5: new sequence clears Event Encoder carry
+        m.reset_carm_memory(); // CARM-X C2: new sequence clears episodic memory
     }
 
     // v0.2 P0-3 inference-side mitigations (env-gated; default off):

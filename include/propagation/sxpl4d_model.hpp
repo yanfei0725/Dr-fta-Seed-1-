@@ -91,6 +91,16 @@ public:
     int64_t last_oasp_rows_shared = 0, last_oasp_rows_baseline = 0;
     std::vector<std::array<int64_t, 4>> last_bmm_log;
 
+    // CARM-X C2: causal addressable episodic memory M={K,V} [B, M_slots, D_q / Ds]
+    // Written AFTER each chunk's prediction; read by the next chunk only (strict causality).
+    void* carm_K = nullptr;        // [B, carm_M, d_slp_q] BF16
+    void* carm_V = nullptr;        // [B, carm_M, state_width] BF16
+    int carm_B = 0, carm_M = 64;
+    void init_carm_memory(int B);
+    void reset_carm_memory();
+    void release_carm_memory();
+    bool carm_memory_enabled() const { return carm_K != nullptr && carm_V != nullptr; }
+
     // N5 Event Encoder Carry State (optional, env SXPL_EVENT_CARRY=1; default off for ORIG parity)
     void* ev_m_init = nullptr;     // [B, d_state_scan] FP32
     void* ev_m_next = nullptr;     // [B, d_state_scan] FP32
