@@ -1,6 +1,6 @@
-"""Open-generation SFT + MCQ format compliance dataset for SXPL (v3).
+"""Open-generation SFT + MCQ format compliance dataset for SXPL (v4).
 
-Design notes (v3, 2027-01-06):
+Design notes (v4, 2027-01-06):
   * v1/v2 used 24,000 raw main-table PROMPT->TEXT continuations (en/zh grammar
     expansion pairs) against only 2,400 MCQ rows, at MAX_TOK=64 / MAX_TEXT=48.
     Result: <ans> became a "continue textbook" trigger, MCQ accuracy collapsed
@@ -11,8 +11,8 @@ Design notes (v3, 2027-01-06):
     the model keeps both fact-conditioned decision and open generation.
 
 Protocol: <u>{prompt}<a><ans>{answer}<end>
-CE: train_step aligns logits[t] with targets[t] (same-position prediction),
-    so the <ans> position carries the FIRST answer token.
+CE: train_step aligns logits[t] with targets[t]; targets are right-shifted
+    (ids[t+1]) so logits at <ans> predict the FIRST answer token, matching inference.
 """
 import json
 import random
@@ -57,6 +57,20 @@ def parse_main():
     return [r for r in recs if "".join(r["prompt"]).strip() and "".join(r["text"]).strip()]
 
 
+def next_token_targets(ids, prompt_len):
+    """Standard next-token LM alignment: logits[i] predicts ids[i+1].
+
+    Inference `partial_chunk_logits(cur_buf, cur_fill)` takes logits at
+    cur_fill-1 as the NEXT generated token.  Therefore the training target
+    at position i must be ids[i+1], NOT ids[i].  Supervision starts at
+    prompt_len-1 (the last prompt token predicts the first answer token).
+    """
+    tg = [-1] * len(ids)
+    for i in range(max(0, prompt_len - 1), len(ids) - 1):
+        tg[i] = ids[i + 1]
+    return tg
+
+
 def make_sft_ids(prompt, text, max_text=MAX_TEXT, max_tok=MAX_TOK):
     p = TK.encode(prompt).ids
     t = TK.encode(text).ids[:max_text]
@@ -65,21 +79,17 @@ def make_sft_ids(prompt, text, max_text=MAX_TEXT, max_tok=MAX_TOK):
     keep_p = max(1, min(len(p), max_tok - len(t) - 4))
     p = p[:keep_p]
     ids = [ID_U] + p + [ID_A, ID_ANS] + t + [ID_END]
-    ans_start = 1 + len(p) + 1  # index of <ans>
-    tg = [-1] * ans_start + t + [ID_END]
-    if len(tg) < len(ids):
-        tg.append(-1)
+    prompt_len = 1 + len(p) + 2  # up to and including <ans>
+    tg = next_token_targets(ids, prompt_len)
     assert len(ids) == len(tg) and len(ids) <= max_tok
     return ids, tg
 
 
-def ids_with_end(ids, tg):
+def ids_with_end(ids, prompt_len):
     ids = list(ids)
-    tg = list(tg)
     if len(ids) < MAX_TOK:
         ids.append(ID_END)
-        tg.append(ID_END)
-    return ids, tg
+    return ids, next_token_targets(ids, prompt_len)
 
 
 def main():
@@ -125,7 +135,7 @@ def main():
             body = TK.encode("\n".join(lines)).ids[: MAX_TOK - 6]
             gid = TK.encode(new_gold).ids[0]
             ids = [ID_U] + body + [ID_A, ID_ANS, gid, ID_END]
-            tg = [-1] * (1 + len(body) + 1) + [gid, ID_END, -1]
+            tg = next_token_targets(ids, 1 + len(body) + 2)
             out.append({"ids": ids, "targets": tg, "group": "mcq_" + q["paper"],
                         "cat": "mcq_end", "lang": "zh"})
 
@@ -164,7 +174,7 @@ def main():
         body = TK.encode(body_txt).ids[: MAX_TOK - 6]
         gid = TK.encode(gl).ids[0]
         ids = [ID_U] + body + [ID_A, ID_ANS, gid, ID_END]
-        tg = [-1] * (1 + len(body) + 1) + [gid, ID_END, -1]
+        tg = next_token_targets(ids, 1 + len(body) + 2)
         out.append({"ids": ids, "targets": tg, "group": "mcq_fcr", "cat": "mcq_end",
                     "lang": r.get("lang", "zh")})
 
@@ -209,8 +219,7 @@ def main():
                 continue
             r = json.loads(l)
             ids = r["a_ids"][: MAX_TOK - 1]
-            tg = [-1] * (len(ids) - 1) + [ids[-1]]
-            ids, tg = ids_with_end(ids, tg)
+            ids, tg = ids_with_end(ids, max(1, len(ids) - 1))
             out.append({"ids": ids, "targets": tg, "group": "replay_fcrd",
                         "cat": "replay", "lang": r.get("lang", "zh")})
 

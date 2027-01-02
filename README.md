@@ -89,7 +89,7 @@ Listing a backend as a target does not imply that the complete training and infe
 
 The 64M designation refers to the intended model class, not a claim that every current prototype checkpoint contains exactly 64 million parameters.
 
-The current prototype contains approximately **44.8 million parameters** (44,796,337 parameters in the current baseline configuration). Exact parameter counts and configurations should be reported alongside individual checkpoints.
+The current accepted checkpoint (`runs/frozen/fcrd_transfer300_accepted.sxw`, SHA256 `06f53eac...0eef02`) contains **50,201,978 parameters (50.20M)** across 164 registered tensors: `w_emb [24000,1024]` = 24.58M (48.9%), SXPL compute core ~14.5M, plus CARM-X / DFR / UGD / HGM-X modules. A structured SXP expansion path 50.2M → 56M → 60M → 64M is specified in `reports/SXP_50M_AUDIT_AND_64M_PLAN.md`; expansion is scheduled **after** the 50.2M baseline passes open-generation acceptance. Exact parameter counts and configurations are reported alongside individual checkpoints.
 
 ## 6. Research and Evaluation
 
@@ -138,6 +138,22 @@ Drαfta-Seed 1 is an experimental research project. The current focus is on:
 5. Building a portable implementation foundation for heterogeneous hardware.
 
 The project is not currently presented as a production-ready language model.
+
+## 8.1 Current Validation Status (2027-01-06)
+
+**Architecture upgrades landed:** R8 B1/B4/B5/B6 breakpoint fixes; CARM-X C0–C6 (independent read router, episodic memory, 4-head relational retrieval, explicit Entity/Relation/Source fields); HGM-X E1–E4; SXPL-UGD U0–U6 / P0–P3; SXPL-DFR direct fact-to-response decision; `SXPL_INC_DECODE` incremental chunk forward (bit-exact vs. full recompute). U5 true Prefix Scan parallelization and HGM-X true speculative decoding were evaluated and rejected on mathematical/architectural grounds.
+
+**Throughput:** forward micro-benchmark 178 → 510 tok/s (2.86×); end-to-end decode 116.7 → 135.0 tok/s (1.16×); training throughput at B=64 / 32768 tok/step ~22K tok/s (DFR adds ~3–5%).
+
+**Accepted capabilities (frozen 50.20M checkpoint):**
+- FCR-Diverse (20 entity families, 971 unique bindings): Oracle 100% / autonomous retrieval 100%, including held-out family `Tor`.
+- `carm_cons` cross-format invariance/equivariance: 15/15/15.
+- DRAFTA-200 (Chinese MCQ, A+B 200 items): A 39/100, B 39/100; format compliance 77% / 78%.
+- HF baselines on the same 200 items: GPT-2 124.44M 12.5%, SmolLM2-135M-Instruct 134.52M 20.0%, Pisces-1231-preview 139.92M 16–17%.
+
+**Known gap — open natural-language generation:** the accepted checkpoint is a discriminative/label-predictor specialist; open questions such as "水的沸点是多少度？" degenerate into `<ans>` repetition. `scripts/make_open_sft.py` (v4) fixes the train/inference target alignment to standard next-token right-shift (`logits[i] → ids[i+1]`) and raises `MAX_TOK/MAX_TEXT` to 96/72; `scripts/run_drafta200.py` now treats `X<end>` as compliant. Open-generation SFT on the discriminative frozen checkpoint does not yet recover fluent language without degrading MCQ; the planned remedy is long-horizon open-generation SFT from a clean language baseline followed by FCR/MCQ transfer. See `reports/OPEN_SFT_V2_V3_DIAGNOSIS.md`.
+
+**Optimizer compatibility:** the C++ `BlapoOptimizer` keeps the SNOR v1.1.1 host-side hyper-signature cache (`daf4e9ac`), but `third_party/snor_local/blapo_ffi.dll` must remain the **Dec 21 compatible build (222,208 B, SHA256 `f3c77d26...`)**; the Jan 2 253,440 B build (`blapo_ffi.dll.v111`) crashes at step 2 with RC=127. HIP SDK remains 7.2.3 (7.14.0 / 7.14.1 gave no stable gain). Device 0 = integrated gfx1036, device 1 = RX 7900 XT gfx1100; set `SXPL_HIP_DEVICE=1` explicitly.
 
 ## 9. Project Philosophy
 
@@ -232,7 +248,7 @@ SXPL-4D 是 Drαfta-Seed 1 的底层研究架构。其概念组件包括：
 
 64M 表示预期模型档位，并不意味着所有当前原型权重都已经达到 6400 万参数。
 
-当前原型约有 **4480 万参数**（当前基准配置为 44,796,337 个参数）。具体参数量与配置应当随各个 checkpoint 单独披露。
+当前验收冻结权重（`runs/frozen/fcrd_transfer300_accepted.sxw`，SHA256 `06f53eac...0eef02`）为 **50,201,978 参数（50.20M）**，共 164 个注册张量：`w_emb [24000,1024]` 占 24.58M（48.9%），SXPL 计算核心约 14.5M，其余为 CARM-X / DFR / UGD / HGM-X 模块。结构化的 SXP 扩容路径 50.2M → 56M → 60M → 64M 见 `reports/SXP_50M_AUDIT_AND_64M_PLAN.md`；扩容排在 50.2M 基线通过开放生成验收之后。具体参数量与配置随各个 checkpoint 单独披露。
 
 ## 6. 研究与评估
 
@@ -281,6 +297,22 @@ Drαfta-Seed 1 是一个实验性研究项目。当前重点包括：
 5. 构建支持异构硬件的可移植实现基础。
 
 目前项目尚未定位为可直接用于生产环境的成熟语言模型。
+
+## 8.1 当前验证状态（2027-01-06）
+
+**已落地架构升级：** R8 B1/B4/B5/B6 断点修复；CARM-X C0–C6（独立读路由、情景记忆、4 头关系检索、显式 Entity/Relation/Source 字段）；HGM-X E1–E4；SXPL-UGD U0–U6 / P0–P3；SXPL-DFR 事实直连决策；`SXPL_INC_DECODE` 增量 chunk 前向（与全量重算逐位等价）。U5 真 Prefix Scan 并行化与 HGM-X 真投机解码经数学与架构评估后否决。
+
+**吞吐：** 前向微基准 178 → 510 tok/s（2.86×）；端到端解码 116.7 → 135.0 tok/s（1.16×）；训练口径 B=64 / 32768 tok/step 约 22K tok/s（DFR 开销约 3–5%）。
+
+**已验收能力（50.20M 冻结权重）：**
+- FCR-Diverse（20 个实体族、971 个唯一绑定）：Oracle 100% / 自主检索 100%，含未见实体族 `Tor`。
+- `carm_cons` 跨格式不变性/等变性：15/15/15。
+- DRAFTA-200（全中文 MCQ，A+B 共 200 题）：A 39/100、B 39/100；格式合规 77% / 78%。
+- 同题 HF 基线：GPT-2 124.44M 12.5%、SmolLM2-135M-Instruct 134.52M 20.0%、Pisces-1231-preview 139.92M 16–17%。
+
+**已知缺口 — 开放自然语言生成：** 当前验收权重是判别式/标签预测专精模型，问「水的沸点是多少度？」会退化为 `<ans>` 重复。`scripts/make_open_sft.py`（v4）已把训练/推理 target 对齐修正为标准 next-token 右移（`logits[i] → ids[i+1]`），并将 `MAX_TOK/MAX_TEXT` 提升到 96/72；`scripts/run_drafta200.py` 已把 `X<end>` 判为合规。在判别式冻结权重上做开放生成 SFT 尚未能同时保住 MCQ 与自然句；计划路径是从干净语言基线做长程开放生成 SFT，再接 FCR/MCQ 迁移。详见 `reports/OPEN_SFT_V2_V3_DIAGNOSIS.md`。
+
+**优化器兼容性：** C++ `BlapoOptimizer` 保留 SNOR v1.1.1 主机侧 hyper 签名缓存（`daf4e9ac`），但 `third_party/snor_local/blapo_ffi.dll` 必须保持 **Dec 21 兼容版（222,208 B，SHA256 `f3c77d26...`）**；Jan 2 的 253,440 B 版本（留存为 `blapo_ffi.dll.v111`）会在 step 2 以 RC=127 崩溃。HIP SDK 维持 7.2.3（7.14.0 / 7.14.1 无稳定收益）。device 0 = 核显 gfx1036，device 1 = 独显 RX 7900 XT gfx1100，需显式设置 `SXPL_HIP_DEVICE=1`。
 
 ## 9. 项目理念
 
