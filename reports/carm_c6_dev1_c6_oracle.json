@@ -1,0 +1,19 @@
+{
+  "tag": "dev1_c6_oracle",
+  "ckpt": "K:/SXPL4D/runs/v03_round5_b3_dlg25/ckpt/ckpt_step17500.sxw",
+  "steps": 0,
+  "env": [
+    "SXPL_HIP_DEVICE=1",
+    "SXPL_CARM_READ_ROUTER=1",
+    "SXPL_CARM_MEM=1",
+    "SXPL_R8_DUAL_READOUT=1",
+    "SXPL_R7_CAUSAL_ATTN=1",
+    "SXPL_UGD=0",
+    "SXPL_UGD_GEOM_DIST=0",
+    "SXPL_UGD_TWOLEVEL=0",
+    "SXPL_UGD_TOP_REGIONS=2",
+    "SXPL_HGMX_STATE_DIFF=0"
+  ],
+  "exit": 0,
+  "log_tail": "[r8] loaded train=16 holdout=16 lr=0.001 steps=0 only=\n[sxw] file=K:/SXPL4D/runs/v03_round5_b3_dlg25/ckpt/ckpt_step17500.sxw format=v1 expected=141 loaded=141 missing=0 unexpected=0 shape_mismatch=0 checksum=v1_unchecked\n[r8] dbg group0=entity_L0 ans_pos=20 lenA=21\n[r8] step0 n=16 flip=0 (0.000) okA=12 okB=4 both_prior=0 | bind_press=0/4 bind_temp=0/4 entity=0/4 number=0/4\n\n[gemm-sol] loaded 73 tuned shapes from K:/SXPL4D/gemm_solution_table.txt\n"
+}

@@ -20,14 +20,24 @@ function Resolve-FirstExisting {
 }
 
 $root = if ($env:SXPL_ROOT) { $env:SXPL_ROOT } else { Split-Path -Parent $PSScriptRoot }
-$outDir = Join-Path $root "build"
-$hashDir = Join-Path $outDir ".hash"
 $rocm = if ($RocmPath) { $RocmPath } elseif ($env:ROCM_PATH) { $env:ROCM_PATH } else {
     Resolve-FirstExisting @("C:\rocm", "C:\Program Files\AMD\ROCm\7.2", "C:\Program Files\AMD\ROCm\7.1", "C:\Program Files\AMD\ROCm\7.0")
 }
 if (-not $rocm) { throw "ROCm not found. Set ROCM_PATH or pass -RocmPath." }
+# TheRock tarball layout (HIP SDK 7.14+): compiler under lib\llvm\bin, bitcode under lib\llvm\amdgcn\bitcode.
 $clang = Join-Path $rocm "bin\clang++.exe"
+$bitcodeDir = Join-Path $rocm "amdgcn\bitcode"
+$hipInclude = Join-Path $rocm "include"
+$hipLib = Join-Path $rocm "lib"
+if (-not (Test-Path -LiteralPath $clang)) {
+    $clang = Join-Path $rocm "lib\llvm\bin\clang++.exe"
+    $bitcodeDir = Join-Path $rocm "lib\llvm\amdgcn\bitcode"
+    $hipInclude = Join-Path $rocm "lib\llvm\lib\clang\23\include"
+    $hipLib = Join-Path $rocm "bin"
+}
 if (-not (Test-Path -LiteralPath $clang)) { throw "clang++ not found at $clang" }
+$outDir = if ($env:SXPL_BUILD_DIR) { $env:SXPL_BUILD_DIR } else { Join-Path $root "build" }
+$hashDir = Join-Path $outDir ".hash"
 $arch = if ($Arch) { $Arch } elseif ($env:SXPL_GFX_ARCH) { $env:SXPL_GFX_ARCH } else { "gfx1100" }
 $blapoDll = if ($BlapoDll) { $BlapoDll } elseif ($env:SXPL_BLAPO_DLL) { $env:SXPL_BLAPO_DLL } else {
     Join-Path $root "third_party\snor_local\blapo_ffi.dll"
@@ -70,11 +80,16 @@ New-Item -ItemType Directory -Force -Path $hashDir | Out-Null
 
 # BuildHash = SHA256(source bytes, all header bytes, compiler path, arch, flags, ROCm version, DLL hash)
 $hipFlags = @("-x", "hip", "--offload-arch=$arch", "-D_CMATH_=1", "-D_COMPLEX_=1", "-D__HIP_PLATFORM_AMD__=1", "-DUSE_ROCM=1",
-    "-D_CRT_SECURE_NO_WARNINGS", "-fms-extensions", "-DNOMINMAX", "--rocm-device-lib-path=$rocm\amdgcn\bitcode", "-O3", "-g", "-gcodeview", "-std=c++20",
-    "-Wall", "-Wno-unused-value", "-I$root\include", "-I$root", "-I$root\backends", "-I$rocm\include")
+    "-D_CRT_SECURE_NO_WARNINGS", "-fms-extensions", "-DNOMINMAX", "--rocm-device-lib-path=$bitcodeDir", "-O3", "-g", "-gcodeview", "-std=c++20",
+    "-Wall", "-Wno-unused-value", "-I$root\include", "-I$root", "-I$root\backends", "-I$rocm\include", "-I$hipInclude")
 $hostFlags = @("-O3", "-g", "-gcodeview", "-std=c++20", "-fms-extensions", "-D__HIP_PLATFORM_AMD__=1", "-DNOMINMAX",
-    "-D_CRT_SECURE_NO_WARNINGS", "-Wall", "-Wno-unused-value", "-Wno-unused-variable", "-I$root\include", "-I$root", "-I$root\backends", "-I$rocm\include")
-$linkFlags = @("-g", "-Wl,/debug", "-L$rocm\lib", "$rocm\lib\amdhip64.lib", "$rocm\lib\rocblas.lib", "$rocm\lib\hipblaslt.lib")
+    "-D_CRT_SECURE_NO_WARNINGS", "-Wall", "-Wno-unused-value", "-Wno-unused-variable", "-I$root\include", "-I$root", "-I$root\backends", "-I$rocm\include", "-I$hipInclude")
+$linkLibDir = Join-Path $rocm "lib"
+$hipblasltLib = if (Test-Path -LiteralPath "$linkLibDir\hipblaslt.lib") { "$linkLibDir\hipblaslt.lib" } else {
+    Resolve-FirstExisting @("C:\rocm\lib\hipblaslt.lib", "C:\Program Files\AMD\ROCm\7.2\lib\hipblaslt.lib")
+}
+if (-not $hipblasltLib) { throw "hipblaslt.lib not found (required by SXPL)" }
+$linkFlags = @("-g", "-Wl,/debug", "-L$linkLibDir", "-L$rocm\bin", "-L$hipLib", "$linkLibDir\amdhip64.lib", "$linkLibDir\rocblas.lib", $hipblasltLib)
 $rocmVerFile = Join-Path $rocm ".version"
 $rocmVer = if (Test-Path $rocmVerFile) { (Get-Content -LiteralPath $rocmVerFile -Raw).Trim() } else { $rocm }
 $sha = [System.Security.Cryptography.SHA256]::Create()

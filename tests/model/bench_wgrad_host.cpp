@@ -52,10 +52,14 @@ int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     int ndev = 0; CHECK_HIP(hipGetDeviceCount(&ndev));
     int best = -1; size_t best_mem = 0;
-    for (int i = 0; i < ndev; ++i) {
-        hipDeviceProp_t p{};
-        CHECK_HIP(hipGetDeviceProperties(&p, i));
-        if (!p.integrated && (size_t)p.totalGlobalMem > best_mem) { best = i; best_mem = (size_t)p.totalGlobalMem; }
+    const char* _sxpl_dev_ov = std::getenv("SXPL_HIP_DEVICE");
+    if (_sxpl_dev_ov && *_sxpl_dev_ov) dev = std::atoi(_sxpl_dev_ov);
+    else {
+        for (int i = 0; i < ndev; ++i) {
+            hipDeviceProp_t p{};
+            CHECK_HIP(hipGetDeviceProperties(&p, i));
+            if (!p.integrated && (size_t)p.totalGlobalMem > best_mem) { best = i; best_mem = (size_t)p.totalGlobalMem; }
+        }
     }
     CHECK_HIP(hipSetDevice(best));
     printf("Selected GPU device %d (mem %.1f GB)\n", best, best_mem / 1e9);

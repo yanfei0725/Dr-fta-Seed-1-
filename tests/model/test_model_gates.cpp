@@ -239,7 +239,7 @@ int main_impl(int argc, char** argv) {
     for (auto* p : model.pool.params()) mod_counts[p->module] += p->numel;
     for (auto& kv : mod_counts) printf("  module %-16s %12lld\n", kv.first.c_str(), (long long)kv.second);
 
-    model.configure_arenas(768ULL << 20, 256ULL << 20, 3ULL << 30, 768ULL << 20);
+    model.configure_arenas(768ULL << 20, 1024ULL << 20, 3ULL << 30, 768ULL << 20);
 
     auto sb = make_synth_batch(&hb, 4, 4, cfg.chunk_size, cfg.vocab, 1234, true);
     BlapoOptimizer opt;

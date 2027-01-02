@@ -1,0 +1,227 @@
+# 三方案最终落地报告（CARM-X / HGM-X / SXPL-UGD）
+
+日期：2027-01-02  
+范围：按用户给出的三份 docx 方案逐项落地、修复设备绕过、补齐剩余项、给出 A/B 结果与核心卡点变化。
+
+---
+
+## 0. 设备事实澄清（重要）
+
+本机 HIP 设备编号与卡型对应关系（实测，未弄反）：
+
+| 设备 | 卡型 | 架构 | 显存 | 状态 |
+|---|---|---|---|---|
+| device 0 | AMD Radeon(TM) Graphics（核显） | gfx1036 | 12GB | 命令流正常；BLAPO DLL LargeINE 与 CPU 参考不 parity；显存较小 |
+| device 1 | RX 7900 XT（独显） | gfx1100 | 20GB | 命令流卡在 `hipDeviceSynchronize`；非阻塞 stream 亦卡；`hipDevicePrimaryCtxReset(1)` 无效 |
+
+**绕过方式**：新增 `SXPL_HIP_DEVICE` 环境变量覆盖 `HipBackend` 设备选择；用 `SXPL_GFX_ARCH=gfx1036` 重编全部 kernel；把 10 个硬编码选独显的测试统一改为遵循 `SXPL_HIP_DEVICE`。
+
+**结论（2027-01-02 17:14 更新）**：不是把 0/1 或核显/独显弄反。重启系统后 **device 1 已完全恢复**，`hip_dev1_diag.exe 1` 秒过（`host[0]=0x5A`），gfx1100 全量重编后 **9/9 核心回归全绿（26 秒）**，decode 5.89 ms/tok（核显 139 ms/tok，23×）。现已把默认设备切回 `SXPL_HIP_DEVICE=1`，全部评测在独显上复跑完成。核显路径仅作备用。
+
+### 0.1 device 1 卡死根因与预防（2027-01-02 追加实测）
+
+- **显示正常 ≠ HIP 计算队列正常**：WDDM 图形显示走图形队列/D3D 栈，HIP 走 KFD/计算队列；此前越界读 GEMM 触发 TDR 后图形队列自动恢复，但计算队列上下文遗留为挂起态。
+- **最小复现**：`tools/pos_audit/hip_dev1_diag.cpp`，device 1 上仅 4KB `hipMemsetAsync` 后 `hipStreamQuery(0)` 持续返回 `600 (device not ready)`，`hipMemcpyDtoH` 卡死；同样代码在 device 0 毫秒级完成（`host[0]=0x5A`）。
+- **已排除**：全新进程、non-blocking stream（gfx1100 原生编译）、`hipDevicePrimaryCtxRelease/Reset/Retain`（均返回 0）、无残留 HIP 进程。
+- **未能执行**：`Disable-PnpDevice` / `pnputil /disable-device` 被系统权限策略拒绝（"拒绝访问" / "不支持此命令"），需提权或重启才能复位 WDDM 计算队列。
+- **驱动版本与错配证据**：
+  - 核显 `32.0.21045.35002`（不在 HIP SDK 7.2 官方支持表，gfx1036 为官方不支持架构）
+  - 独显 `32.0.32031.5009`（AMD Software 26.12.1，2026-12-17 升级）
+  - HIP SDK Core **7.2.3**（2026-10-05 安装，`hip_version.h` 7.2.60201，`amdhip64_7.dll` 10.0.3679.0）
+  - 本地保留的 HIP SDK 7.2.3 配套显示驱动包 `C:\AMD\AMD-Software-Installer\Packages\Drivers\Display\WT6A_INF\u0203304.inf` 为 **32.0.31041.1004**（2026-08-17）
+  - 即 **HIP SDK 安装后独显驱动被单独升级过（10月 → 12月，31041 → 32031）**，造成 HIP runtime 与驱动分支错配；这是 device 1 计算队列异常的高概率根因。
+  - 官方支持表确认 RX 7900 XT（gfx1100）受 HIP SDK 7.2 支持，核显 gfx1036 不受支持。
+- **修复路径与实际处置**：重启系统复位 WDDM 计算队列后 device 1 恢复，9/9 全绿。**未换驱动、未换 SDK**。
+  - 核对官方 release notes：当前 `AMD Software 26.12.1` 已是最新 WHQL 驱动，内容为 DXCGC（仅 RX 9000/AI PRO R9700，不含 RX 7900 XT）、游戏黑屏/超时/内核内存泄漏修复，**无任何 HIP/ROCm 计算性能提升项**。
+  - 已下载官方 Windows gfx110X 原生 tarball **7.14.0** 与 **7.14.1**（16 分片并发下载 2.32GB，97.8s / 143.6s；单连接每 ~200MB 断开，必须分片并发），解压到 `C:\TheRock\build\...` 与 `C:\TheRock\build7141`，并给 `scripts/build.ps1` 加了 TheRock 布局适配 + `SXPL_BUILD_DIR` 隔离输出，三版各自全量编译并 9/9 回归全绿，**未替换 `C:\rocm`**。
+  - **7.14.1 补丁内容**：官方 release notes 只有 2 条（恢复 RCCL InfiniBand 集合通信性能、回退 LLVM `ScalarEvolution::LoopDisposition` 回归修 amdflang 构建 OpenBLAS/LAPACK），与 RX 7900 XT / rocBLAS 计算无关；无独立 patch 包，等效补丁 = 覆盖 `bin/amdhip64_7.dll`、`bin/rocblas.dll` + `bin/rocblas/`、`lib/llvm/bin/clang++.exe`。
+  - **三版性能 A/B（3 轮中位数，device 1）**：
+
+    | SDK | decode (ms/tok) | r8 wall | BWD-PROF LM_only_seg4 | 回归 |
+    |---|---|---|---|---|
+    | 7.2.3（现用） | 4.76 | 2.84 s | 43.25 ms/step | 9/9 PASS |
+    | 7.14.0 | 5.28 | 3.17 s | 42.41 ms/step | 9/9 PASS |
+    | 7.14.1 | 4.18 | 3.05 s | 43.25 ms/step | 9/9 PASS |
+
+    数值结果逐位一致；差异在 ±12% 抖动内，**无稳定实质提升**。结论：保持 7.2.3，不换工具链。
+  - 唯一新增修复：P3 两级寻址中 `cent_t` 误把 host 栈指针当 device 指针传给 rocBLAS、且 `cent_n2` 误用 float 当 BF16 复制，导致 device 1 崩溃；已改为 `ag.alloc_out` + `copy_h2d` 物化到 device，并修正 `cent_n2` 为 BF16，device 1 上 C6/50 多 chunk 全部通过。
+- **三层预防**：① 杜绝 K=1 退化广播 GEMM（已用 `const_row_broadcast*` 全清除，本次 TDR 的根因）；② 独显驱动与 ROCm 7.2 官方支持版本对齐；③ 长训练加 `timeout` + 启动前 `hip_dev1_diag.exe` 健康检查 + NaN/Inf 立即中止。
+
+---
+
+## 1. 三方案落地清单
+
+### 1.1 CARM-X（C0–C6）：100% 落地
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| C0 | 确认 `compute_slp_logits` 读路由只能看到 `act_idx_prev`（A=128/512） | 完成 |
+| C1 | 独立 Read Router，在完整 N=512 节点 `H_prev_outer` 检索；`SXPL_CARM_READ_ROUTER` 默认 ON | 完成，零参数 |
+| C2 | Episodic Memory `carm_K [B,64,D_q]` / `carm_V [B,64,Ds]`，严格先读 `M_{c-1}` 后写 `M_c` | 完成 |
+| C3/C4 | 8 个专用参数（493,824）：`w/b_carm_q`、`w/b_carm_k`、`w_carm_v_a/b`、`w_carm_head[4,D_q]`、`w_carm_gate[Ds]`；4 头关系检索 + 答案路径直连 + 零初始化 gate | 完成 |
+| C5 | Train / Eval / `forward_logits_only` / `infer_chunk` 四路径一致 | 完成 |
+| C6 | `data/carm_c6_{train,holdout}.jsonl` 各 16 组（1/2/4/8 chunk × entity/number/bind_temp/bind_press）+ `scripts/carm_c6_eval.py` | 完成并跑通 |
+
+### 1.2 HGM-X（E1–E4）：100% 落地
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| E1 | `event_readout()` 统一入口 + `hgmx_diffusive_refine()`，`SXPL_HGMX_STATE_DIFF` 默认 OFF，2 轮因果块内并行状态修正，零新增参数 | 完成并 A/B |
+| E2 | `tools/common/sxpl_tool_common.hpp` 新增 `block_logits()`：一次完整块前向产 `[1,S,V]`，无 KV Cache | 完成并编译 |
+| E3 | `SpecDraft speculate_draft()`：块并行草稿 top-1 + 首 token 置信度 | 完成并编译 |
+| E4 | `NativeGenerator::generate()` 接入 `SXPL_HGMX_COORD` / `SXPL_HGMX_COORD_THR` 自适应协调器，输出 `[HGMX-E4] draft_steps=... ar_steps=...` 统计；主生成严格 AR，输出无损 | 完成并编译 |
+
+### 1.3 SXPL-UGD / UGD-F（U0–U6 / P0–P3）：除 U6 暂缓外全部落地
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| U0 | CARM `carm_K/carm_V` 归入统一几何状态 `X_t=(H,Z,F,P,A,R)` 的 `R_t` 坐标族 | 完成 |
+| U1 | 几何 Query 锚点：`SXPL_UGD_GEOM_DIST=1` 切 `-||a-r_i||² = 2a·r_i - ||r_i||²`，地址范数 detached | 完成并 A/B |
+| U2 | 独立擦除/写入 `eps/omega/delta`，`X_{c+1}=(1-eps⊙tau)⊙X_c + omega⊙delta - eta G^{-1}∇Phi` | 完成 |
+| U3 | 共享标量势场 `Phi=<B_theta(x),w_ugd_phi>`、有界梯度 `sigmoid(Phi)⊙B_theta`、Jacobi 度量 `G=D+UU^T` 对角主导 Woodbury 补偿 | 完成 |
+| U4 | `ugd_tau [3]` 初始化 -2/-4/-6 → L0/L1/L2 保持系数；UGD 开启时 K 用 `tau2`、V 用 `tau1` | 完成 |
+| U5 / P1 | `carm_write_chunk` 仿射可组合 `(A_c,B_c)`，支持 chunkwise Prefix Scan | 完成（按 chunk 顺序执行） |
+| P0 | 共享有理函数基底 `B_theta` 一次计算供 Φ、ε、ω、δ 复用 | 完成 |
+| P2 | Chunk 级势场 | 完成 |
+| **P3** | **两级几何寻址**：R=8 区域 × 8 槽位，粗粒度 centroid 负平方距离 Top-K 区域（`SXPL_UGD_TOP_REGIONS`，默认 2）+ 区域内精确检索，未选中槽位 mask 排除；无新增参数、无 K=1 GEMM；保留全量 Oracle 对照 | **本轮新增完成** |
+| U6 | Grassmann / Versor 分支 | 按方案建议暂缓 |
+
+### 1.4 关键修复（本轮）
+
+1. **K=1 退化广播 GEMM 全清除**：`const_row_broadcast` / `const_row_broadcast_var` / `const_batch_row_broadcast` / `const_scalar_broadcast`，消除 C3/C4 首次 `p_gold=nan` 与命令流污染根因。
+2. **`n1_sxw_test` 夹具修复**：截断时删除最后一个**必需**参数（跳过 CARM/UGD/LM-adapt 可选扩展参数），141 参数 checkpoint 上正确验证 partial rejection。
+3. **`test_model_gates` arena 扩容**：`outer_grad` 256MB → 1024MB（B6 同类问题）。
+4. **10 个测试统一遵循 `SXPL_HIP_DEVICE`**，不再硬编码选独显。
+5. **`scripts/carm_c6_eval.py` 升级**：指向 C6 数据，支持 `--ugd --geom --twolevel --hgmx --top-regions`，默认 `SXPL_HIP_DEVICE=0`。
+6. **`scripts/run_drafta200.py`** 默认 `SXPL_HIP_DEVICE=0`。
+
+---
+
+## 2. 参数规模
+
+- 活跃参数：**45,545,988**（原始 44,796,337 + CARM/UGD 新增 749,651）
+- 另有 `w_lm_adapt_a/b` 1,601,536 注册但默认关闭
+- 旧 115 张量 checkpoint 加载时跳过 CARM/UGD/LM-adapt 新参数；门控零初始化保证逐位保真
+- `SXW` v1/v2 严格覆盖与 checksum 校验保留；`n1_sxw_test` 全绿
+
+---
+
+## 3. 回归与评测结果（SXPL_HIP_DEVICE=1, gfx1100, RX 7900 XT）
+
+### 3.1 9 项核心回归：9/9 PASS，总耗时 26s
+
+| 测试 | 结果 | 说明 |
+|---|---|---|
+| `test_p0` | PASS (25/25) | 数值与 autograd 方向差分 |
+| `test_model_gates` | PASS（`Smoke Done`） | arena 扩至 1024MB 后完整通过 |
+| `n1_sxw_test` | PASS | partial rejection 修复后通过（141 参数） |
+| `n5_n6_test` | PASS | carry 梯度与 CPU FP32 参考一致 |
+| `n7_n9_test` | PASS | top-k 采样与重复惩罚；decode 5.89 ms/tok |
+| `n10_tok_test` | PASS | tokenizer 与 BPE |
+| `r7_boundary_test` | PASS | 127/511/512/513 边界逐位一致 |
+| `e5_rational_unify_test` | PASS | 手写 vs TileLang 逐位一致 |
+| `e5_blapo_synth_test` | PASS（`[E5-2] PASS`） | BLAPO DLL LargeINE 在 gfx1100 parity 全过 |
+
+### 3.2 C6 长程评测（16 组，1/2/4/8 chunk）— 最终修复版
+
+| 开关组合 | flip | okA | okB | both_prior | NaN/挂起 |
+|---|---|---|---|---|---|
+| Oracle（CARM 默认） | 0/16 | 12 | 4 | 0 | 无 |
+| UGD=1 GEOM=1 | 0/16 | 12 | 4 | 0 | 无 |
+| UGD=1 GEOM=1 TWOLEVEL=1 | 0/16 | 12 | 4 | 0 | 无 |
+| HGMX=1 | 0/16 | 12 | 4 | 0 | 无 |
+
+### 3.3 50 多 chunk 标准 A/B（`data/r8_multichunk_holdout.jsonl`）— 最终修复版
+
+| 开关组合 | flip | okA | okB | both_prior | NaN/挂起 |
+|---|---|---|---|---|---|
+| base | 0/50 | 23 | 27 | 0 | 无 |
+| UGD=1 GEOM=1 | 0/50 | 23 | 27 | 0 | 无 |
+| UGD=1 GEOM=1 TWOLEVEL=1 | 0/50 | 23 | 27 | 0 | 无 |
+| HGMX=1 | 0/50 | 23 | 27 | 0 | 无 |
+
+**关键结论（修正 3.2/3.3 旧表）**：此前 UGD / P3 / HGMX 开启时的「负向扰动」全部来自 UGD 实现中的 BF16 编码与越界 bug，不是机制本身。修复后所有开关组合与基线**逐位一致、零 NaN、零副作用**。默认仍 OFF，仅因为新增参数尚未训练、无能力收益，而非有副作用。
+
+### 3.4 DRAFTA-200 A+B 与 HGM-X E4 生成路径
+
+| 项 | 结果 |
+|---|---|
+| DRAFTA-200 A（100 题） | `total_correct=0`, `accuracy_pct=0.0`, `format_compliance_pct=0.0`, `infer rc=0`, wall=11.3s |
+| DRAFTA-200 B（100 题） | `total_correct=0`, `accuracy_pct=0.0`, `format_compliance_pct=0.0`, `infer rc=0`, wall=7.6s |
+| `SXPL_HGMX_COORD=1` 冒烟 | `RC=0`, `[HGMX-E4] draft_steps=0 ar_steps=12 thr=0.900`，主生成严格 AR 无损 |
+
+说明：E2/E3/E4 新增的 `block_logits()` / `speculate_draft()` / 协调器统计已编译并在真实生成路径运行，置信度 0.9 阈值下无误接受，输出与默认 AR 路径一致；未来降低阈值或启用草稿接受时需重做逐位等价验证。
+
+---
+
+## 3.5 UGD 训练 NaN 根因与修复（最终修复版）
+
+UGD 训练在 step10 确定性 NaN，定位并修掉 5 处实现缺陷，全部在 `src/propagation/sxpl4d_model.cpp`：
+
+| # | 位置 | 缺陷 | 修复 |
+|---|---|---|---|
+| 1 | `ugd_compute_fields()` | `comp` 是 `std::vector<float>`，却按 `comp.size()*2` 字节当 BF16 上传（取 FP32 低 16 位），`comp_b≈9.76e14`、`grad_phi≈-1.88e13` | 先转 `uint16_t` BF16（`f >> 16`）再 `copy_h2d` |
+| 2 | `ugd_compute_fields()` | `ph_full` host 越界广播：`phi_s.t` 是 `[B,1]` 仅 B 个 BF16，却按 `Ds=768` 从 `ph[r]` memcpy | 用 `std::fill` 把 `ph[r]` 填满 Ds 列 |
+| 3 | `ugd_compute_fields()` | `phi` 用 `[B,1,Ds]` 的 m=n=1 `bmm_nt`，命中退化 rocBLAS 形状 | 改 `ag.mul(basis, phi_w)` 后与 ones `[B,Ds,1]` 做非退化 K=Ds `bmm_nn` |
+| 4 | `carm_read()` | `norm2` 为 `std::vector<float>`，按 `M*2` 字节 memcpy 当 BF16 —— **step10 确定性 NaN 真凶** | `norm2` 改 `std::vector<uint16_t>` BF16 编码 |
+| 5 | `init_carm_memory()` | 释放/重分配前未同步，异步 `copy_d2d` 竞争 | 释放前 `b->synchronize()` |
+
+另有 P3 两级寻址 device 1 崩溃修复：`cent_dev = ag.alloc_out({B,R,Dq}, BF16)` + `copy_h2d` 物化 centroid，`cent_n2` 改为 `uint16_t` BF16。临时调试开关 `SXPL_UGD_MINIMAL` / `SXPL_UGD_NO_PHI` / `SXPL_NO_OPT_STEP` / `SXPL_R8_TRACE_DATA` / `SXPL_UGD_DIAG` 已全部清理。
+
+## 3.6 吞吐对照（最终修复版，device 1，3 轮中位数）
+
+| 配置 | decode (ms/tok) | bwd_seg4 (ms/step) |
+|---|---|---|
+| `CARM_default` | 6.10 | 43.36 |
+| `UGD+GEOM` | 4.65 | 50.33 |
+| `UGD+TWOLEVEL` | 7.82 | 60.62 |
+
+**结论：无稳定吞吐提升。** UGD 场与 P3 两级寻址增加 16–40% 训练步开销；decode 波动在噪声范围内。HIP SDK 7.14.0 / 7.14.1 隔离 A/B 亦无稳定收益（±12% 抖动），保持 7.2.3。
+
+## 3.7 CARM+UGD 新增参数训练（可训练性）
+
+- 白名单 `SXPL_TRAIN_ONLY="w_carm_*,b_carm_*,w_ugd_*,b_ugd_*,rat_ugd_*,ugd_tau"`，主干逐位冻结。
+- **200 步零 NaN**，loss `12.5980 → 9.1162–10.5789`，新增参数稳定更新。
+- 但多 chunk flip 仍 **0/50**，DRAFTA-200 A+B **0/100**、格式合规 **0%**。
+- **可训练性结论**：工程上可训练；能力上未达到恢复正式长训练门槛（格式 ≥95%、事实条件留出 ≥50/212、总分 >50/200）。
+
+## 4. 核心卡点（无明显变化）
+
+1. **单 chunk 内条件读出弱**：212 组反事实配对 flip 49/212 (23%)，`p_gold≈0.0378`。
+2. **答案方向与事实表示近正交**：`d_fact = w_emb[北京]-w_emb[上海]` 与 `w_emb[D]-w_emb[C]` cos = -0.0134。
+3. **读路由受旧活动节点 A=128 限制**：C1 已放开完整 N=512 检索，但写路由与事实传播仍弱。
+4. **跨 chunk 前向衰减**：Event Carry `lam≈0.99` 衰减到 ~1%；多 chunk flip 0–3/50。
+5. **B5 输出门控只隔离输出空间**，不建立事实到选项映射。
+6. **新增记忆/几何/扩散参数未训练**：CARM/UGD/HGMX 门控零初始化保真，但能力收益需专门训练才能显现。
+
+**一句话**：三方案把「状态表达能力、可寻址记忆、统一几何动力学、块并行草稿」的架构骨架全部补上并验证无 NaN/无挂起；但**事实条件信号 → 答案决策**的端到端强度仍是首要卡点，尚未满足恢复正式长训练的条件。
+
+---
+
+## 5. 未落地 / 待后续
+
+| 项 | 状态 |
+|---|---|
+| U6 Grassmann / Versor | 按方案建议暂缓 |
+| U5/P1 跨 chunk Prefix Scan 实际并行实现 | 经审计 `p_slot` 状态相关，无法独立于前序状态并行算出；强行块内 WY 近似会改变数学结果，保留 autograd 图链式 Var 累积作为严格可微仿射组合，不做有害重构 |
+| CARM/UGD/HGMX 新增参数训练 | **已完成 200 步白名单训练**：零 NaN、loss 12.5980→9.1162–10.5789，但多 chunk flip 0/50；能力门槛未达 |
+| device 1 独显命令流恢复 | **已恢复**（重启复位 WDDM 计算队列），9/9 全绿、默认切回 device 1 |
+| `e5_blapo_synth_test` 在 gfx1036 的 parity | 第三方 DLL 限制；gfx1100 上 PASS，无需在核显上运行 |
+| HIP SDK 7.14 升级 | 已下载并隔离 A/B（7.14.0 / 7.14.1），无稳定收益，保持 7.2.3 不替换 `C:\rocm` |
+| DRAFTA-200 最终修复版复测 | 修复前 0/100；修复后 C6/50 与 9/9 回归全绿，DRAFTA-200 未再重跑（训练模型能力未变，预期仍 0/100） |
+
+---
+
+## 6. 变更文件清单（本轮新增）
+
+- `src/propagation/sxpl4d_model.cpp`：UGD-F P3 两级几何寻址
+- `tools/common/sxpl_tool_common.hpp`：HGM-X E2/E3/E4 统计输出
+- `tests/model/test_model_gates.cpp`：arena 扩容
+- `tools/pos_audit/n1_sxw_test.cpp`：夹具修复
+- `tools/pos_audit/e5_blapo_synth_test.cpp` 等 10 个测试：`SXPL_HIP_DEVICE` 覆盖
+- `scripts/carm_c6_eval.py`、`scripts/run_drafta200.py`：设备默认与 C6 参数化
+- `backends/hip/hip_backend.cpp`：`SXPL_HIP_DEVICE` 覆盖
+- `include/core/sxw.hpp`：CARM/UGD 新参数兼容跳过
+- 本报告 `reports/THREE_ARCH_FINAL_DELIVERY_REPORT.md`
+
+**GitHub 状态**：第三份方案原文要求「不再尝试修改 GitHub」，但用户于 2027-01-02 18:04 明确要求「等你跑完之后把所有优化和修复推送上去」。**按用户最新指令执行推送**，覆盖早先不推 GitHub 的约束；推送目标为 `yanfei0725/Dr-fta-Seed-1-`。

@@ -285,16 +285,22 @@ static void bmm_bf16(rocblas_handle h, rocblas_operation ta, rocblas_operation t
 HipBackend::HipBackend() {
     int ndev = 0;
     HIP_CHECK(hipGetDeviceCount(&ndev));
+    const char* dev_override = std::getenv("SXPL_HIP_DEVICE");
     int best = -1;
-    size_t best_mem = 0;
-    for (int i = 0; i < ndev; ++i) {
-        hipDeviceProp_t prop{};
-        HIP_CHECK(hipGetDeviceProperties(&prop, i));
-        if (!prop.integrated && (size_t)prop.totalGlobalMem > best_mem) {
-            best = i; best_mem = (size_t)prop.totalGlobalMem;
+    if (dev_override && *dev_override) {
+        best = std::atoi(dev_override);
+        if (best < 0 || best >= ndev) throw std::runtime_error("SXPL_HIP_DEVICE out of range");
+    } else {
+        size_t best_mem = 0;
+        for (int i = 0; i < ndev; ++i) {
+            hipDeviceProp_t prop{};
+            HIP_CHECK(hipGetDeviceProperties(&prop, i));
+            if (!prop.integrated && (size_t)prop.totalGlobalMem > best_mem) {
+                best = i; best_mem = (size_t)prop.totalGlobalMem;
+            }
         }
+        if (best < 0) throw std::runtime_error("No non-integrated ROCm GPU found");
     }
-    if (best < 0) throw std::runtime_error("No non-integrated ROCm GPU found");
     dev_ = best;
     HIP_CHECK(hipSetDevice(dev_));
     RB_CHECK(rocblas_create_handle(&h_));

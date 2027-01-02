@@ -66,6 +66,7 @@ def main():
 
     if not args.skip_infer:
         env = os.environ.copy()
+        env.setdefault("SXPL_HIP_DEVICE", "1")
         env["PATH"] = r"C:\rocm\bin;C:\Program Files\AMD\ROCm\7.2\bin;" + env.get("PATH", "")
         cmd = [
             str(ROOT / "build" / "sxpl_infer.exe"),

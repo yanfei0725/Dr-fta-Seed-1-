@@ -195,7 +195,15 @@ int main(int argc, char** argv) {
         in.targets_ast_i32 = d_ast; in.targets_rec_i32 = d_rec;
         LossWeights lw; lw.lm = 1.0f; lw.stable = 0; lw.route = 0;
         StepOutput out = sx.train_step(in, lw, 2, true, false);
-        if (!std::isfinite(out.loss_lm)) { printf("[r8] non-finite at step %d\n", st); break; }
+        if (!std::isfinite(out.loss_lm)) {
+            printf("[r8] non-finite at step %d loss_lm=%.6f\n", st, out.loss_lm);
+            for (auto* p : sx.pool.params()) {
+                auto g = b->to_host_vec<float>(Tensor(p->dw_f32, DType::F32, {(int64_t)p->numel}, false));
+                bool bad = false; for (float v : g) if (!std::isfinite(v)) { bad = true; break; }
+                if (bad) printf("[r8-nan] grad %s numel=%lld\n", p->name.c_str(), (long long)p->numel);
+            }
+            break;
+        }
         opt.step();
         sx.pool.refresh_bf16_shadows(b);
         if (st % log_every == 0 || st == 1) {

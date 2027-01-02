@@ -28,13 +28,34 @@ int main(int argc, char** argv) {
             std::vector<char> all((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
             uint64_t hlen = 0; std::memcpy(&hlen, all.data() + 8, 8);
             std::string hdr(all.data() + 16, (size_t)hlen);
-            size_t last = hdr.rfind("\"name\":\"");
+            // Find the LAST REQUIRED parameter descriptor (CARM/UGD/LM-adapt extensions are
+            // intentionally optional for legacy checkpoint compatibility, so truncating one of
+            // them must NOT be treated as a partial-load failure).
+            auto is_optional = [](const std::string& nm) {
+                return nm == "w_lm_adapt_a" || nm == "w_lm_adapt_b" ||
+                       nm.rfind("w_carm_", 0) == 0 || nm.rfind("b_carm_", 0) == 0 ||
+                       nm.rfind("w_ugd_", 0) == 0 || nm.rfind("b_ugd_", 0) == 0 ||
+                       nm.rfind("rat_ugd_", 0) == 0 || nm == "ugd_tau";
+            };
+            size_t last = std::string::npos;
+            std::string lname;
+            {
+                size_t cur = 0;
+                while (true) {
+                    size_t np = hdr.find("\"name\":\"", cur);
+                    if (np == std::string::npos) break;
+                    size_t ns = np + 8, ne = hdr.find('"', ns);
+                    if (ne == std::string::npos) break;
+                    std::string nm = hdr.substr(ns, ne - ns);
+                    if (!is_optional(nm)) { last = np; lname = nm; }
+                    cur = ne + 1;
+                }
+            }
+            if (last == std::string::npos) throw std::runtime_error("no required param in checkpoint");
             size_t se = hdr.find("]}", last);
             std::string trunc_hdr = hdr.substr(0, last) + "]}";
             size_t aligned = (16 + trunc_hdr.size() + 63) & ~size_t(63);
             uint64_t last_numel = 0;
-            size_t ns = last + 8, ne = hdr.find('"', ns);
-            std::string lname = hdr.substr(ns, ne - ns);
             auto* p = sx.pool.find(lname);
             last_numel = (uint64_t)p->numel;
             std::ofstream o(part, std::ios::binary | std::ios::trunc);

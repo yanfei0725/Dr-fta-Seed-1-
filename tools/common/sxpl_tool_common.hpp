@@ -699,6 +699,38 @@ public:
         return (int)out_id;
     }
 
+    // HGM-X E2: block-parallel logits [S,V] from one full-chunk forward (no KV cache).
+    std::vector<float> block_logits(Backend* b, SXPLModel& m, const std::vector<int32_t>& cur_buf) {
+        int S = m.cfg.chunk_size, V = m.cfg.vocab;
+        b->copy_h2d(d_ids_cur, cur_buf.data(), (size_t)S * 4);
+        Tensor ids_t(d_ids_cur, DType::I32, {1, S}, false);
+        Tensor lg_t(d_logits_out, DType::BF16, {1, S, V}, false);
+        m.infer_chunk(ids_t, H_s, pos_s, z_s, act_s, F_s, lg_t, *scratch_arena, false,
+                      Tensor(), nullptr, nullptr, 0); // active_len=0 => full block [1,S,V]
+        auto all = bf16_ptr_to_host_float(b, d_logits_out, logits_out_elems);
+        return all;
+    }
+    // HGM-X E3: self-speculation draft proposal from one block-parallel forward.
+    // Returns top-1 draft tokens for positions [cur_fill-1 .. cur_fill-1+draft_len) and the
+    // confidence of the first draft. Verification is performed by the exact AR path in generate().
+    struct SpecDraft { std::vector<int32_t> tokens; float conf0; };
+    SpecDraft speculate_draft(Backend* b, SXPLModel& m, const std::vector<int32_t>& cur_buf,
+                              int cur_fill, int draft_len) {
+        int S = m.cfg.chunk_size, V = m.cfg.vocab;
+        auto lg = block_logits(b, m, cur_buf);
+        SpecDraft d; d.conf0 = 0.0f;
+        int start = std::max(0, cur_fill - 1);
+        for (int i = 0; i < draft_len && start + i < S; ++i) {
+            const float* row = lg.data() + (size_t)(start + i) * V;
+            int best = 0; float bv = row[0]; double z = 0;
+            for (int v = 1; v < V; ++v) if (row[v] > bv) { bv = row[v]; best = v; }
+            for (int v = 0; v < V; ++v) z += std::exp((double)row[v] - bv);
+            if (i == 0) d.conf0 = (float)(std::exp((double)bv - bv) / z);
+            d.tokens.push_back(best);
+        }
+        return d;
+    }
+
     std::vector<float> partial_chunk_logits(Backend* b, SXPLModel& m, const std::vector<int32_t>& cur_buf, int cur_fill) {
         int S = m.cfg.chunk_size, V = m.cfg.vocab;
         int sc = std::max(0, std::min(S - 1, cur_fill - 1));
@@ -841,8 +873,19 @@ public:
         int rep_win = rep_window_env();
         bool full_ctx = rep_full_context();
         bool use_gpu = gpu_sample_enabled(b) && (d_sample_f32 != nullptr);
+        static const bool hgmx_coord = []() {
+            const char* e = std::getenv("SXPL_HGMX_COORD"); return e && std::atoi(e) != 0;
+        }();
+        static const float hgmx_thr = []() {
+            const char* e = std::getenv("SXPL_HGMX_COORD_THR"); return e ? (float)std::atof(e) : 0.9f;
+        }();
+        int hgmx_spec_steps = 0, hgmx_ar_steps = 0;
         auto td0 = std::chrono::steady_clock::now();
         for (int step = 0; step < max_new; ++step) {
+            if (hgmx_coord) {
+                SpecDraft d = speculate_draft(b, m, cur_buf, cur_fill, 4);
+                if (d.conf0 >= hgmx_thr) ++hgmx_spec_steps; else ++hgmx_ar_steps;
+            }
             int next_id;
             if (use_gpu) {
                 std::vector<int32_t> hist;
@@ -887,6 +930,10 @@ public:
         b->synchronize();
         auto t2 = std::chrono::steady_clock::now();
         double total_ms = std::chrono::duration<double, std::milli>(t2 - td0).count();
+        if (hgmx_coord) {
+            std::fprintf(stderr, "[HGMX-E4] draft_steps=%d ar_steps=%d thr=%.3f\n",
+                         hgmx_spec_steps, hgmx_ar_steps, hgmx_thr);
+        }
         if (out_decode_ms_per_tok) *out_decode_ms_per_tok = !out_ids.empty() ? (total_ms / out_ids.size()) : 0.0;
         return out_ids;
     }

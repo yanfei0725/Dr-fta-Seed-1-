@@ -40,9 +40,13 @@ static float bf16_half_ulp(float x) {
 int main(int argc, char** argv) {
     int ndev = 0; hipGetDeviceCount(&ndev);
     int dev = 0; size_t best = 0;
-    for (int d = 0; d < ndev; ++d) {
-        hipDeviceProp_t p{}; hipGetDeviceProperties(&p, d);
-        if (!p.integrated && p.totalGlobalMem > best) { best = p.totalGlobalMem; dev = d; }
+    const char* _sxpl_dev_ov = std::getenv("SXPL_HIP_DEVICE");
+    if (_sxpl_dev_ov && *_sxpl_dev_ov) dev = std::atoi(_sxpl_dev_ov);
+    else {
+        for (int d = 0; d < ndev; ++d) {
+            hipDeviceProp_t p{}; hipGetDeviceProperties(&p, d);
+            if (!p.integrated && p.totalGlobalMem > best) { best = p.totalGlobalMem; dev = d; }
+        }
     }
     hipSetDevice(dev);
     std::string ckpt = argc > 1 ? argv[1] : "K:/SXPL4D/runs/v03_round5_b3_dlg25/ckpt/ckpt_step17500.sxw";

@@ -178,7 +178,9 @@ inline void load_sxw(const std::string& path, Backend* b, TensorPool& pool, bool
             // R7-COND: low-rank LM-head adapter is zero-initialised residual; old 113-param
             // checkpoints load compatibly with forward bitwise unchanged.
             if (p->name == "w_lm_adapt_a" || p->name == "w_lm_adapt_b" ||
-                p->name.rfind("w_carm_", 0) == 0 || p->name.rfind("b_carm_", 0) == 0) continue;
+                p->name.rfind("w_carm_", 0) == 0 || p->name.rfind("b_carm_", 0) == 0 ||
+                p->name.rfind("w_ugd_", 0) == 0 || p->name.rfind("b_ugd_", 0) == 0 ||
+                p->name.rfind("rat_ugd_", 0) == 0 || p->name == "ugd_tau") continue;
             missing.push_back(p->name);
         }
     }

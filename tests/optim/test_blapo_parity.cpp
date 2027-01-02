@@ -18,9 +18,13 @@ static void hip_ok(hipError_t e, const char* what) {
 static int select_dgpu() {
     int ndev = 0; hip_ok(hipGetDeviceCount(&ndev), "count");
     int chosen = 0; size_t best = 0;
-    for (int d = 0; d < ndev; ++d) {
-        hipDeviceProp_t p; hip_ok(hipGetDeviceProperties(&p, d), "prop");
-        if (!p.integrated && p.totalGlobalMem > best) { best = p.totalGlobalMem; chosen = d; }
+    const char* _sxpl_dev_ov = std::getenv("SXPL_HIP_DEVICE");
+    if (_sxpl_dev_ov && *_sxpl_dev_ov) dev = std::atoi(_sxpl_dev_ov);
+    else {
+        for (int d = 0; d < ndev; ++d) {
+            hipDeviceProp_t p; hip_ok(hipGetDeviceProperties(&p, d), "prop");
+            if (!p.integrated && p.totalGlobalMem > best) { best = p.totalGlobalMem; chosen = d; }
+        }
     }
     hip_ok(hipSetDevice(chosen), "setdev");
     return chosen;

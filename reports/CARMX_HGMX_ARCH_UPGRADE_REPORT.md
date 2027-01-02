@@ -97,7 +97,7 @@ A/B 实测：单 chunk `ansA 112→118`，多 chunk `okA 21→26`，无副作用
 
 **现象**：C3/C4 首次评测输出 `p_gold=nan/nan` 后，`hipInfo` 正常但任何 HIP 程序（含未改动的 `test_p0.exe`）在 `hipMalloc` 后的首个 kernel 提交处超时挂起；`hipDeviceReset` 非 HIP API，Windows 热键重置被安全策略拦截。
 
-**恢复方式**：需要重启系统或重置 RX 7900 XT 驱动上下文（用户侧操作）。
+**恢复方式（已更新）**：机器本身正常，无需重启系统。已定位为 device 1（RX 7900 XT）命令流挂起，device 0（核显 gfx1036）完全正常。通过 `SXPL_HIP_DEVICE=0` + `SXPL_GFX_ARCH=gfx1036` 重编绕过；10 个硬编码选独显的测试也已统一遵循 `SXPL_HIP_DEVICE`。详见 `THREE_ARCH_FINAL_DELIVERY_REPORT.md`。
 
 **恢复后立即执行**：
 1. `./build/test_p0.exe` 确认 GPU 正常

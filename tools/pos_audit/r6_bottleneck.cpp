@@ -25,8 +25,12 @@ int main(int argc, char** argv) {
     try {
         std::string ckpt = argc > 1 ? argv[1] : "K:/SXPL4D/runs/r1_age_on/ckpt/final.sxw";
         int dev = 0; { int nd = 0; hipGetDeviceCount(&nd); size_t best = 0;
-            for (int d = 0; d < nd; ++d) { hipDeviceProp_t p{}; hipGetDeviceProperties(&p, d);
-                if (!p.integrated && p.totalGlobalMem > best) { best = p.totalGlobalMem; dev = d; } }
+            const char* _sxpl_dev_ov = std::getenv("SXPL_HIP_DEVICE");
+            if (_sxpl_dev_ov && *_sxpl_dev_ov) dev = std::atoi(_sxpl_dev_ov);
+            else {
+                for (int d = 0; d < nd; ++d) { hipDeviceProp_t p{}; hipGetDeviceProperties(&p, d);
+                    if (!p.integrated && p.totalGlobalMem > best) { best = p.totalGlobalMem; dev = d; } }
+            }
             hipSetDevice(dev); }
         std::unique_ptr<Backend> b(BackendFactory::create(DeviceType::HIP));
         ModelConfig cfg; SXPLModel sx; sx.init(b.get(), cfg, 20261214, true);

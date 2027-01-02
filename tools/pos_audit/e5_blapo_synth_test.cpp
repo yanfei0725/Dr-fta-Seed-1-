@@ -86,9 +86,14 @@ struct Setup {
 int main() {
     int ndev = 0; chk(hipGetDeviceCount(&ndev), "count");
     int dev = 0; size_t best = 0;
-    for (int d = 0; d < ndev; ++d) {
-        hipDeviceProp_t p{}; chk(hipGetDeviceProperties(&p, d), "prop");
-        if (!p.integrated && p.totalGlobalMem > best) { best = p.totalGlobalMem; dev = d; }
+    const char* dev_override = std::getenv("SXPL_HIP_DEVICE");
+    if (dev_override && *dev_override) {
+        dev = std::atoi(dev_override);
+    } else {
+        for (int d = 0; d < ndev; ++d) {
+            hipDeviceProp_t p{}; chk(hipGetDeviceProperties(&p, d), "prop");
+            if (!p.integrated && p.totalGlobalMem > best) { best = p.totalGlobalMem; dev = d; }
+        }
     }
     chk(hipSetDevice(dev), "setdev");
     std::wstring dll = L"K:\\SXPL4D\\third_party\\snor_local\\blapo_ffi.dll";
