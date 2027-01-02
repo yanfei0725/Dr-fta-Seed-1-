@@ -16,14 +16,14 @@
 size_t off = (size_t)(bi * S + (S - 1)) * row_bytes;
 ```
 
-`infer_last_logits_device()` 传入 `active_len = sc + 1`，其中 `sc = cur_fill - 1` 是最后一个真实 token。N7 把 `last_pos` 硬编码为 `S - 1 = 511`，而 `NativeGenerator` 的 chunk buffer 以 `id=1 (<pad>)` 填充，所有短于 512 token 的 prompt 实际读的是 **padding 行的 event state**，不是最后一个真实 token。
+`ModelConfig::chunk_size = 32`（不是 512）。`infer_last_logits_device()` 传入 `active_len = sc + 1`，其中 `sc = cur_fill - 1` 是最后一个 chunk 内最后一个真实 token。N7 把 `last_pos` 硬编码为 `S - 1 = 31`，而 `NativeGenerator` 的 chunk buffer 以 `id=1 (<pad>)` 填充。所有长度不是 32 整倍数的 prompt，其最后一个不满 32 token 的 chunk 在自回归每一步实际读的是 **padding 行的 event state**，不是最后一个真实 token。
 
 修复（`S-1` → `active_len-1`）：
 
 ```cpp
 // R7-FIX: active_len is the number of real tokens in the chunk; the last active
 // position is active_len-1, NOT S-1. Hardcoding S-1 made every prompt shorter than
-// S=512 read the padding row (id=1 <pad>), collapsing all inference/generation.
+// S=32 read the padding row (id=1 <pad>), collapsing all inference/generation.
 int64_t last_pos = std::max<int64_t>(0, std::min<int64_t>(S - 1, (int64_t)active_len - 1));
 ```
 
@@ -72,7 +72,7 @@ int64_t last_pos = std::max<int64_t>(0, std::min<int64_t>(S - 1, (int64_t)active
 
 结构性原因（代码级确认）：
 
-1. **单 chunk 内图记忆完全旁路答案读出。** `compute_slp_logits()` 读 `H_prev` 与 `act_prev`（上一 chunk 提交态）。对任何 <512 token 的输入（包括全部 DRAFTA-200 与 R2 事实对），chunk 0 的 `H_prev` = 常量 `node_id_emb`、`act_prev` = 常量 `default_act`。因此 R1 SoftTopK AGE 改变的 `act_idx`（18/128）只作用于**下一个 chunk**，对单 chunk 答案没有路径；`r_t` 只是「固定 128 个节点字典的重新加权」，范数仅 0.1766（`v_t` 为 0.9130）。
+1. **单 chunk 内图记忆完全旁路答案读出（已源码核实）。** `ModelConfig::chunk_size = 32`（不是 512）。`compute_slp_logits()` 读 `H_prev` 与 `act_prev`（上一 chunk 提交态）。在 `train_step` / `eval_loss` / `infer_chunk` 三条路径中，序列第 0 chunk 的 `H_prev` 一律 = 常量 `node_id_emb`、`act_prev` = 常量 `default_act`；第 c≥1 chunk 才读上一 chunk 的提交态与 AGE 活动节点。因此 R1 SoftTopK AGE 改变的 `act_idx`（18/128）对长度 ≤32 token 的输入（R2 事实对、R6 fact 探针）**完全不进入答案读出**；对 43 token 的 DRAFTA-200（2 chunks）则只从 chunk 0 的提交态进入。`r_t` 在第 0 chunk 只是「固定 128 个节点字典的重新加权」，范数仅 0.1766（`v_t` 为 0.9130）。
 2. **输出格式 OOD。** 训练语料 `<a><ans>` 后接自由中文回答，从未以「单个选项字母 + `<end>`」为目标。DRAFTA-200 输出恒为 `C.D.C.D.C.D.`，首 token 100% 为 C，属于把题面当列表续写，不是条件答题。
 3. **反事实监督被表面线索劫持。** R2 的 30 组严格配对只让模型学到 `negation`（600 步 6/6 全为否定类），实体/数字/属性/关系/模板均为 0；`cos(g_LM, g_CF) = -0.2578` 说明与语言建模梯度存在真实冲突。
 
@@ -104,3 +104,56 @@ int64_t last_pos = std::max<int64_t>(0, std::min<int64_t>(S - 1, (int64_t)active
 - `scripts/build.ps1`：兼容 Windows PowerShell 5.1 的 `[BitConverter]::ToString` 哈希实现；audit 工具列表加入 `r6_bottleneck`。
 - `tools/pos_audit/r6_bottleneck.cpp`：R6 输出头/中间张量只读探针，新增 `SXPL_R6_DUMP_EMB` 导出 `w_emb` 与 logits。
 - `reports/SEED1_R_CSMPS_R7_REPORT.md`：本报告。
+
+---
+
+## 6. R7 补充：结构性断点核实、R7-0 边界测试与同 Chunk 因果读出
+
+### 6.1 源码核实结构性断点（回应「是否只在某条推理路径为常量」）
+
+不是只在推理路径。`train_step()`、`eval_loss()`、`infer_chunk()` 三条路径中，序列第 0 chunk 的初始状态一律来自 `node_id_emb` / `def_act_t`（输入无关常量）；只有 c≥1 chunk 才读上一 chunk 提交态与 AGE 活动节点。所以：
+
+- 长度 ≤32 token 的输入（R2 事实对 14–20 token、R6 fact 探针 14 token）：**AGE / AST / Anchor / H 完整旁路答案读出**，事实只能经 Event Encoder `v_t` 进入。
+- 长度 33–64 token 的输入（DRAFTA-200 约 43 token，2 chunks）：chunk 0 的提交态会进入 chunk 1 的答案读出；但 `<a><ans>` 位于 chunk 1 尾部，事实与问题都在 chunk 0，因此仍经一 chunk 延迟的 H 读出，而非当前 chunk 因果状态。
+
+更细一层：`Event Encoder` 的因果扫描门 `lam` 接近 0.99，单个事实 token 在 answer 位置 9–13 token 之后对 `v_t[last]` 的相对贡献仅约 1%（实测 `v_t` A/B diff 1.23%）。**答案位置既读不到第 0 chunk 的图状态（常量），也读不到被平滑掉的单事实 token。**
+
+### 6.2 R7-0 针对性边界测试（新增 `tools/pos_audit/r7_boundary_test.cpp`）
+
+长度 1 / 31 / 32 / 33 / 127 / 511 / 512 / 513，8/8 全 PASS：
+
+- 完整前向（`active_len=0`）与增量解码（`active_len>0`）最后有效位置 logits **逐位一致**（L2=0.00000, max=0.00000）。
+- padding 干预（id=1 `<pad>` vs id=4 `<mask>` vs 随机 token）：真实 token 最后位置 logits **逐位不变**（max=0.00000）。
+- Eval top1 = 1.000、Infer argmax 与 Full argmax 一致。
+- 只读权重哈希前后一致。
+
+### 6.3 R7-COND 决定性过拟合探针（纯答案 CE，无 PCGrad / L_cf / corpus LM 稀释）
+
+组 F：`B=8` 全部为 4 对 A/B 配对，仅答案位置有监督，`lw.stable=0, lw.route=0`，lr=0.003，300 步；起点 `ckpt_step17500.sxw` 只读副本。
+
+| 配置 | 训练配对 flip (n=30) | 实体留出 flip (n=27) | 参数量 |
+|---|---:|---:|---:|
+| R7-FIX 原路径 | **0 / 30** | 0 / 27 | 44,796,337 |
+| + `SXPL_R7_READOUT=1`（0.5·ev_msg 残差） | 0 / 30 | 1 / 27 | 44,796,337 |
+| + 因果事件注意力（默认 ON） | **19 / 30** | **6 / 27** | 44,796,337 |
+| + 因果注意力 + `READOUT=1`（已证负面，默认 OFF） | 17 / 30 | 3 / 27 | 44,796,337 |
+| + 因果注意力 + `HEAD_ADAPTER=1`（默认 OFF） | 19 / 30 | 7 / 27 | 46,397,873 (+1.6M) |
+
+因果事件注意力 `causal_event_attn()`：在当前 chunk 内对 `v_t[0..t]` 做严格因果 softmax 注意力，Q/K 复用 `w_slp_q/b_slp_q/w_q_norm`，**零新增参数**，Train/Eval/Infer 完全同一定义与因果顺序，不把图状态拼接输出头。零样本 fact_A/B logits L2 由 15.43 → **55.03**（max_abs 0.242 → 1.094）。
+
+按决策树：第一层「训练配对过拟合」已通过（0/30 → 19/30）；第二层「实体留出泛化」仅 6/27（22.2%），**未通过**。下一步应解决数据覆盖与实体绑定，不叠加损失、不启动长程训练。
+
+### 6.4 默认开关与非逐位兼容汇报
+
+- `SXPL_R7_CAUSAL_ATTN=1` **默认开启**：零新增参数，决定性正收益；属于非逐位兼容的架构改动，旧 113/115 参数 checkpoint 零样本评测会退化（DRAFTA-200 A 卷 23/100 → 0/100，因 `w_slp_q` 未针对该注意力训练），必须经短训练适配后再评测。设 `=0` 逐位回退 R7-FIX。
+- `SXPL_R7_READOUT=0` **默认关闭**：与因果注意力同开时训练/留出双降（19→17, 6→3）。
+- `SXPL_R7_HEAD_ADAPTER=0` **默认关闭**：有正收益（留出 6/27→7/27）但增加 1.6M 参数（44.8M→46.4M），违反 44.8M 冻结约束，单独汇报待批；设 `=1` 启用，旧 checkpoint 零初始化兼容。
+- `SXPL_R6_DIAG_DIR` 默认关闭，正常训练零开销。
+
+### 6.5 R7-FORMAT 独立支线（不与 R7-COND 混合）
+
+用已存在的 `runs/p1_ans_micro_hi/ckpt/final.sxw`（P1 MCQ SFT，目标单字母+`<end>`，四选项全排列）在修复后推理上复测 DRAFTA-200 A：格式合规 **100/100**（单字母+`<end>`），但输出仅 C(54)/D(46)，得分 13/100。确认格式接口可完全解决，条件选择仍是独立问题。
+
+### 6.6 回归
+
+9 项全绿：`test_p0` 25/25、`test_model_gates`、`n1_sxw_test`、`n10_tok_test`、`n5_n6_test`、`n7_n9_test`、`e5_rational_unify_test`、`e5_blapo_synth_test`、`r7_boundary_test`。

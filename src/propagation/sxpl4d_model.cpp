@@ -499,8 +499,44 @@ static InnerOut build_inner_chunk(
     return out;
 }
 
+// R7-COND: same-chunk causal event-primed readout. On chunk 0 H_prev / act_prev are
+// input-independent constants, so r_t alone cannot carry facts into the answer logits.
+// Adding the causal event message ev_msg_t (same Ds basis as node states, already fed
+// into the graph propagation) to r_t gives a zero-new-parameter, strictly causal
+// fact->answer path. SXPL_R7_READOUT=0 restores R6 bitwise.
+static bool r7_readout_enabled() {
+    // Default OFF: with SXPL_R7_CAUSAL_ATTN=1 the extra 0.5*ev_msg residual reduces both
+    // train-pair flip (19/30 -> 17/30) and holdout flip (6/27 -> 3/27).
+    static const bool v = []() { const char* e = std::getenv("SXPL_R7_READOUT"); return (e && std::atoi(e) != 0); }();
+    return v;
+}
+static bool r7_head_adapter_enabled() {
+    // Default OFF: positive A/B gain (train 19/30, holdout 7/27) but adds 1.6M params
+    // (44.8M -> 46.4M); held back pending explicit parameter-budget approval.
+    static const bool v = []() { const char* e = std::getenv("SXPL_R7_HEAD_ADAPTER"); return (e && std::atoi(e) != 0); }();
+    return v;
+}
+// R7-COND: causal token-level attention over the chunk's event states. Without this,
+// the answer position only sees v_t[last] plus a lam~0.99 causal scan where a single
+// fact token 9 positions back contributes <1%. Reuses w_slp_q/b_slp_q/w_q_norm (zero
+// new params), fully differentiable, exact causal mask, Train/Eval/Infer identical.
+static bool r7_causal_attn_enabled() {
+    static const bool v = []() { const char* e = std::getenv("SXPL_R7_CAUSAL_ATTN"); return !(e && std::atoi(e) == 0); }();
+    return v;
+}
+static Var causal_event_attn(const SXPLModel& m, ModelAutograd& ag, Var v_t) {
+    const ModelConfig& c = m.cfg;
+    int64_t B = v_t.t.shape[0], S = v_t.t.shape[1], C_ev = v_t.t.shape[2];
+    int D_q = c.d_slp_q;
+    Var q_c = ag.rmsnorm(ag.linear(ag.reshape(v_t, {B * S, C_ev}), m.p("w_slp_q"), m.p("b_slp_q")), m.p("w_q_norm"));
+    Var k_c = ag.linear(ag.reshape(v_t, {B * S, C_ev}), m.p("w_slp_q"), m.p("b_slp_q"));
+    Var sc = ag.scale(ag.bmm_nt(ag.reshape(q_c, {B, S, D_q}), ag.reshape(k_c, {B, S, D_q})),
+                      1.0f / std::sqrt((float)D_q));
+    sc = ag.add(sc, ag.constant(m.causal_mask_tensor((int)B, (int)S)));
+    return ag.bmm_nn(ag.softmax_rows(sc), ag.reshape(v_t, {B, S, C_ev}));
+}
 static Var compute_slp_logits(const SXPLModel& m, ModelAutograd& ag, Var H_prev_outer, Tensor act_idx_prev, Var v_t_c,
-                              Var* r_out = nullptr) {
+                              Var* r_out = nullptr, Var ev_msg_c = Var()) {
     const ModelConfig& c = m.cfg;
     int64_t B = H_prev_outer.t.shape[0], S = v_t_c.t.shape[1];
     int A = c.active_nodes, Ds = c.state_width, C_ev = c.d_ev, D_q = c.d_slp_q;
@@ -526,6 +562,10 @@ static Var compute_slp_logits(const SXPLModel& m, ModelAutograd& ag, Var H_prev_
     Var scores_tn = ag.scale(ag.bmm_nt(ag.reshape(q_n, {B, S, D_q}), ag.reshape(k_n, {B, A, D_q})), 1.0f / std::sqrt((float)D_q));
     Var p_tn = ag.softmax_rows(scores_tn); // [B, S, A] (token x node, never token x token)
     Var r_t = ag.bmm_nn(p_tn, ag.reshape(h_prev_act, {B, A, Ds})); // [B, S, Ds]
+    if (r7_readout_enabled() && ev_msg_c.t.valid()) {
+        // Same-chunk causal event residual in node-state basis (zero new params).
+        r_t = ag.add(r_t, ag.scale(ev_msg_c, 0.5f));
+    }
     if (r_out) *r_out = r_t;
 
     Var cat = ag.concat({v_t_c, r_t}); // [B, S, C_ev + Ds]
@@ -555,7 +595,12 @@ static Var compute_slp_logits(const SXPLModel& m, ModelAutograd& ag, Var H_prev_
         dump("logits", lg_chk.t);
         return lg_chk;
     }
-    return ag.linear(ag.reshape(q_lm_s, {B * S, D_tok}), m.p("w_emb"), nullptr); // [B*S, V] tied w_emb
+    Var logits = ag.linear(ag.reshape(q_lm_s, {B * S, D_tok}), m.p("w_emb"), nullptr); // [B*S, V] tied w_emb
+    if (r7_head_adapter_enabled()) {
+        Var mid = ag.linear(ag.reshape(q_lm_s, {B * S, D_tok}), m.p("w_lm_adapt_a"), nullptr);
+        logits = ag.add(logits, ag.linear(mid, m.p("w_lm_adapt_b"), nullptr));
+    }
+    return logits;
 }
 
 struct BridgeCtl {
@@ -662,13 +707,14 @@ void SXPLModel::release_event_carry() {
 void SXPLModel::release() {
     release_event_carry();
     for (void** ptr : {&cand_s_dev_, &cand_x_dev_, &init_ids_dev_, &default_act_dev_, &fixed_act_dev_,
-                       &pack_i32_dev_, &pack_f32_dev_}) {
+                       &pack_i32_dev_, &pack_f32_dev_, &causal_mask_dev_}) {
         if (*ptr) {
             if (b) b->free_raw(*ptr);
             *ptr = nullptr;
         }
     }
     pack_i32_cap_ = 0; pack_f32_cap_ = 0;
+    causal_mask_B_ = 0; causal_mask_S_ = 0;
     cand_built_N_ = -1; cached_ids_B_ = -1; cached_ids_N_ = -1; fixed_act_B_ = -1;
     if (outer_act_) outer_act_->release();
     if (outer_grad_) outer_grad_->release();
@@ -686,6 +732,23 @@ void SXPLModel::release_arenas() {
     if (inner_grad_) inner_grad_->release();
     if (bank_act_) bank_act_->release();
     if (bank_grad_) bank_grad_->release();
+}
+
+Tensor SXPLModel::causal_mask_tensor_impl(int B, int S) {
+    if (B > causal_mask_B_ || S > causal_mask_S_) {
+        if (causal_mask_dev_) { b->free_raw(causal_mask_dev_); causal_mask_dev_ = nullptr; }
+        int nb = std::max(B, causal_mask_B_), ns = std::max(S, causal_mask_S_);
+        causal_mask_dev_ = b->malloc_raw((size_t)nb * ns * ns * 2);
+        std::vector<uint16_t> host((size_t)nb * ns * ns, 0);
+        uint16_t neg = 0xFA00; // BF16 approx -32768
+        for (int bi = 0; bi < nb; ++bi)
+            for (int t = 0; t < ns; ++t)
+                for (int j = t + 1; j < ns; ++j)
+                    host[((size_t)bi * ns + t) * ns + j] = neg;
+        b->copy_h2d(causal_mask_dev_, host.data(), host.size() * 2);
+        causal_mask_B_ = nb; causal_mask_S_ = ns;
+    }
+    return Tensor(causal_mask_dev_, DType::BF16, {B, S, S}, false);
 }
 
 void SXPLModel::ensure_pack_bufs(size_t i32_elems, size_t f32_elems) {
@@ -709,6 +772,12 @@ void SXPLModel::build_params() {
     const int G_anc = c.n_anchors, sx_w = c.sx_wide, D_slp = c.d_slp_hid, D_q = c.d_slp_q;
 
     add_mat_p(pool, "w_emb", c.vocab, (int)D_tok, 0, "embed");
+    // R7-COND: low-rank untied LM-head residual adapter (rank 64, +1.6M params).
+    // w_lm_adapt_b is zero-initialised, so forward is bitwise identical to the tied head
+    // at init and old checkpoints load compatibly; classifier prototypes can then learn
+    // answer-token contrast directions without corrupting input embeddings.
+    add_mat_p(pool, "w_lm_adapt_a", 64, (int)D_tok, 0, "embed");
+    add_mat_p(pool, "w_lm_adapt_b", c.vocab, 64, 0, "embed");
 
     add_mat_p(pool, "w_ev_in", C_ev, (int)D_tok, 2, "event_enc"); add_vec_p(pool, "b_ev_in", C_ev, "event_enc");
     add_small_p(pool, "kw_ev", {C_ev, 4}, "event_enc"); add_vec_p(pool, "bdw_ev", C_ev, "event_enc");
@@ -823,6 +892,10 @@ void SXPLModel::init_weights(uint64_t seed) {
         std::vector<float> vals((size_t)p->numel, 0.0f);
         bool is_2d_big = (p->shape.size() == 2 && p->shape[0] >= 32 && p->shape[1] >= 32);
         if (p->name == "w_emb") {
+            vals = randn_vec(p->numel, s, 0.02f);
+        } else if (p->name == "w_lm_adapt_b") {
+            vals.assign((size_t)p->numel, 0.0f); // zero-init residual => bitwise tied head at init
+        } else if (p->name == "w_lm_adapt_a") {
             vals = randn_vec(p->numel, s, 0.02f);
         } else if (p->name == "base_pos") {
             fib_sphere(vals, cfg.n_max, cfg.n_max);
@@ -1208,6 +1281,7 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
                 commit_event_carry(); // N5: sequential carry path
                 ev_vt = ev.v_t; ev_rlog = ev.r_logits;
             }
+            if (r7_causal_attn_enabled()) ev_vt = causal_event_attn(*this, outer_ag, ev_vt);
 
             Tensor active_idx_buf = outer_act_->alloc_shape({B, A}, DType::I32);
             inner_tapes.emplace_back(std::make_unique<ModelAutograd>());
@@ -1289,7 +1363,7 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
             const bool r2_cf_on = (lw.cfd > 0.0f || lw.sens > 0.0f) && in.cfd_pairs > 0 && in.cfd_slots.valid();
             Var r_slp;
             Var logits_c = compute_slp_logits(*this, outer_ag, Var(H_cur_t, pH_outer), act_prev_t, ev_vt,
-                                              r2_cf_on ? &r_slp : nullptr);
+                                              r2_cf_on ? &r_slp : nullptr, ev.ev_msg.t.view({B, S, Ds}));
             Tensor logits_2d = logits_c.t.view({B * S, V});
 
             if (r2_cf_on && c_glob == in.cfd_chunk) {
@@ -1634,7 +1708,9 @@ StepOutput SXPLModel::eval_loss(const StepInputs& in, const LossWeights& lw) {
         Tensor act_buf = inner_act_->alloc_shape({B, A}, DType::I32);
         InnerOut iout = build_inner_chunk(*this, iag, H_hold, P_hold, Z_hold, F_hold, ev.ev_msg.t.view({B, S, Ds}),
                                           act_buf, cand_s_t, cand_x_t, *inner_act_, oasp_enabled_cfg, false, nullptr);
-        Var logits = compute_slp_logits(*this, ag, Var(H_hold, -1), act_hold, ev.v_t);
+        Var logits = compute_slp_logits(*this, ag, Var(H_hold, -1), act_hold,
+                                        r7_causal_attn_enabled() ? causal_event_attn(*this, ag, ev.v_t) : ev.v_t,
+                                        nullptr, ev.ev_msg.t.view({B, S, Ds}));
         Tensor tgt_c = slice_chunk_flat(in.targets_lm_i32, cc, B, S);
         b->ce_loss_and_dlogits(logits.t.view({B * S, V}), tgt_c, pred_t, loss_f, dlog_buf, 1.0f);
         float ls = b->to_host_vec<float>(loss_f)[0];
@@ -1793,7 +1869,9 @@ void SXPLModel::forward_logits_only(const StepInputs& in, Tensor out_logits, Man
         Tensor act_buf = inner_act_->alloc_shape({B, A}, DType::I32);
         InnerOut iout = build_inner_chunk(*this, iag_c, H_hold, P_hold, Z_hold, F_hold, ev.ev_msg.t.view({B, S, Ds}),
                                           act_buf, cand_s_t, cand_x_t, *inner_act_, oasp_enabled_cfg, false, nullptr);
-        Var logits = compute_slp_logits(*this, ag_c, Var(H_hold, -1), act_hold, ev.v_t);
+        Var logits = compute_slp_logits(*this, ag_c, Var(H_hold, -1), act_hold,
+                                        r7_causal_attn_enabled() ? causal_event_attn(*this, ag_c, ev.v_t) : ev.v_t,
+                                        nullptr, ev.ev_msg.t.view({B, S, Ds}));
         size_t dst_off = (size_t)cc * (size_t)B * (size_t)S * (size_t)V * 2;
         b->copy_d2d((void*)((char*)out_logits.ptr + dst_off), logits.t.ptr, (size_t)B * S * V * 2);
         last_bmm_log.insert(last_bmm_log.end(), ag_c.bmm_log.begin(), ag_c.bmm_log.end());
@@ -1903,24 +1981,35 @@ void SXPLModel::infer_chunk(const Tensor& ids_in_BS, Tensor& H_io, Tensor& pos_i
                                       nullptr, Tensor(), nullptr, nbr_idx_override);
     if (w_edge_out) b->copy_d2d(w_edge_out->ptr, iout.w_edge.ptr, w_edge_out->nbytes());
     if (nbr_idx_out) b->copy_d2d(nbr_idx_out->ptr, iout.nbr_idx.ptr, nbr_idx_out->nbytes());
-    Var v_slp = ev.v_t;
+    Var v_att = r7_causal_attn_enabled() ? causal_event_attn(*this, ag, ev.v_t) : ev.v_t;
+    Var v_slp = v_att;
+    Var ev_msg_slp = ev.ev_msg.t.view({B, S, Ds});
     if (last_only) {
         // N7: SLP body is strictly per-token (softmax over A nodes, never over S), so only the
         // final token's [B,1,C_ev] slice is needed; this cuts SLP + tied LM-head GEMM by S times.
         int64_t C_ev = ev.v_t.t.shape[2];
         // R7-FIX: active_len is the number of real tokens in the chunk; the last active
-        // position is active_len-1, NOT S-1. Hardcoding S-1 made every prompt shorter than
-        // S=512 read the padding row (id=1 <pad>), collapsing all inference/generation.
+        // position is active_len-1, NOT S-1. Hardcoding S-1 made every partial last chunk
+        // (prompt length not a multiple of S=32) read the padding row (id=1 <pad>).
         int64_t last_pos = std::max<int64_t>(0, std::min<int64_t>(S - 1, (int64_t)active_len - 1));
         Tensor last = scratch_arena.alloc_shape({B, 1, C_ev}, DType::BF16);
         size_t row_bytes = (size_t)C_ev * 2;
         for (int64_t bi = 0; bi < B; ++bi) {
             size_t off = (size_t)(bi * S + last_pos) * row_bytes;
-            b->copy_d2d((char*)last.ptr + bi * row_bytes, (const char*)ev.v_t.t.ptr + off, row_bytes);
+            b->copy_d2d((char*)last.ptr + bi * row_bytes, (const char*)v_att.t.ptr + off, row_bytes);
         }
         v_slp = ag.constant(last);
+        // R7-COND: same-chunk causal event residual must use the identical last active token.
+        Tensor last_ev = scratch_arena.alloc_shape({B, 1, Ds}, DType::BF16);
+        size_t ev_bytes = (size_t)Ds * 2;
+        for (int64_t bi = 0; bi < B; ++bi) {
+            size_t off = (size_t)(bi * S + last_pos) * ev_bytes;
+            b->copy_d2d((char*)last_ev.ptr + bi * ev_bytes, (const char*)ev.ev_msg.t.ptr + off, ev_bytes);
+        }
+        ev_msg_slp = ag.constant(last_ev);
     }
-    Var logits = compute_slp_logits(*this, ag, Var(H_io.view({B, N, Ds}), -1), act_idx_io, v_slp);
+    Var logits = compute_slp_logits(*this, ag, Var(H_io.view({B, N, Ds}), -1), act_idx_io, v_slp,
+                                    nullptr, ev_msg_slp);
     b->copy_d2d(logits_out.ptr, logits.t.ptr, logits_out.nbytes());
     if (commit_state) {
         b->copy_d2d(H_io.ptr, iout.H_next.t.ptr, H_io.nbytes());

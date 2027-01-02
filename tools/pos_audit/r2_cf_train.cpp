@@ -172,6 +172,8 @@ int main(int argc, char** argv) {
         std::vector<float> lrs(opt.group_count(), lr); opt.set_lr(lrs);
         NativeGenerator gen; gen.init(b.get(), sx);
         std::ofstream fo(out_dir + "/r2_eval.jsonl");
+        const bool eval_train = args.gi("eval_train", 0) != 0;
+        if (eval_train) evaluate(gen, sx, b.get(), train_p, "train_step0", fo);
         evaluate(gen, sx, b.get(), hold_p, "step0", fo);
 
         const int S = cfg.chunk_size, V = cfg.vocab, B = 8, P = 4; // P pairs: rows 0..P-1 (A), B/2..B/2+P-1 (B)
@@ -193,12 +195,14 @@ int main(int argc, char** argv) {
         for (int st = 1; st <= steps; ++st) {
             int64_t st0 = (int64_t)(rng() % (uint64_t)max_start);
             std::vector<int32_t> tk((size_t)B * S, 4), lm((size_t)B * S, -1), rec((size_t)B * S, -1), ast((size_t)B * S, -1);
-            for (int br = 0; br < B; ++br)
-                for (int s = 0; s < S; ++s) {
-                    size_t dst = (size_t)br * S + s;
-                    tk[dst] = pb.tok[st0 + (int64_t)br * S + s];
-                    lm[dst] = pb.tok[st0 + (int64_t)br * S + s + 1];
-                }
+            if (group != "F") {
+                for (int br = 0; br < B; ++br)
+                    for (int s = 0; s < S; ++s) {
+                        size_t dst = (size_t)br * S + s;
+                        tk[dst] = pb.tok[st0 + (int64_t)br * S + s];
+                        lm[dst] = pb.tok[st0 + (int64_t)br * S + s + 1];
+                    }
+            }
             std::vector<int32_t> slots(P, 0);
             bool answer_only = (group == "B" || group == "D" || group == "E");
             for (int p = 0; p < P; ++p) {
@@ -231,6 +235,7 @@ int main(int argc, char** argv) {
             b->copy_h2d(in.cfd_slots.ptr, slots.data(), slots.size() * 4);
 
             LossWeights lw; lw.lm = 1; lw.stable = 0.1f; lw.route = 0.02f; lw.cfd = 0; lw.sens = 0;
+            if (group == "F") { lw.stable = 0; lw.route = 0; } // pure answer-token CE, no corpus LM dilution
             if (group == "C") { lw.cfd = cfd_w; }
             if (group == "D") { lw.cfd = cfd_w; lw.sens = sens_w; }
             if (group == "E") {
@@ -269,6 +274,7 @@ int main(int argc, char** argv) {
             for (Tensor* t : {&in.tokens_i32, &in.targets_lm_i32, &in.targets_rec_i32, &in.targets_ast_i32, &in.cfd_slots})
                 b->free_raw(t->ptr);
         }
+        if (eval_train) evaluate(gen, sx, b.get(), train_p, "train_final", fo);
         evaluate(gen, sx, b.get(), hold_p, "final", fo);
         std::string final_sxw = out_dir + "/final.sxw";
         save_sxw(final_sxw, b.get(), sx.pool, sx.cfg, 0);

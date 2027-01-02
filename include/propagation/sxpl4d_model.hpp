@@ -135,6 +135,9 @@ public:
                               std::vector<int64_t>* out_confusion = nullptr);
     void ensure_fixed_act(int B);
     void* fixed_act_ids_ptr(int B) { ensure_fixed_act(B); return fixed_act_dev_; }
+    Tensor causal_mask_tensor(int B, int S) const {
+        return const_cast<SXPLModel*>(this)->causal_mask_tensor_impl(B, S);
+    }
 
     // NoGrad forward computing logits [n_chunks, B, S, V] BF16 (contiguous per chunk), used for causality & generation.
     void forward_logits_only(const StepInputs& in, Tensor out_logits, ManifoldSnapshot* snap_first_chunk = nullptr);
@@ -171,6 +174,9 @@ private:
     int fixed_act_B_ = -1;
     void* init_ids_dev_ = nullptr;     // [B * cur_N] I32: node ids 0..N-1 repeated per batch row
     void* default_act_dev_ = nullptr;  // [B * A] I32: 0..A-1 per batch row
+    void* causal_mask_dev_ = nullptr;  // R7-COND: [B,S,S] BF16 causal additive mask
+    int causal_mask_B_ = 0, causal_mask_S_ = 0;
+    Tensor causal_mask_tensor_impl(int B, int S);
     void* pack_i32_dev_ = nullptr; size_t pack_i32_cap_ = 0;
     void* pack_f32_dev_ = nullptr; size_t pack_f32_cap_ = 0;
     void ensure_pack_bufs(size_t i32_elems, size_t f32_elems);
