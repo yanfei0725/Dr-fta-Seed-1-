@@ -1108,9 +1108,91 @@ static bool carm_read_router_enabled() {
     static const bool v = []() { const char* e = std::getenv("SXPL_CARM_READ_ROUTER"); return !(e && std::atoi(e) == 0); }();
     return v;
 }
+// Broadcast [1,N,M] -> [rows,N,M] with differentiable gradient sum-back.
+// bmm_* in this backend does NOT support batch-dimension broadcasting, so all
+// single-batch tensors must be materialised to the full batch before bmm.
+static Var batch_broadcast_b1(ModelAutograd& ag, Var x, int64_t rows) {
+    int64_t cols = x.t.numel(); // [1,N,M] flattened
+    Tensor out = ag.alloc_out({rows, cols}, DType::BF16).t;
+    sxpl_launch_broadcast_rows((const uint16_t*)x.t.ptr, (uint16_t*)out.ptr, 1, rows, cols, hipStreamDefault);
+    int xi = x.idx;
+    return ag.push(out, [&ag, xi, rows, cols, src_t = x.t](TapeNode& self) {
+        if (xi < 0 || !ag.enabled) return;
+        Tensor dx_f = ag.alloc_out({1, cols}, DType::F32).t;
+        sxpl_launch_broadcast_rows_bwd((const uint16_t*)self.grad.ptr, (float*)dx_f.ptr, 1, rows, cols, hipStreamDefault);
+        Tensor dx = ag.alloc_out({1, cols}, DType::BF16).t;
+        sxpl_launch_cast_f32_bf16((const float*)dx_f.ptr, (uint16_t*)dx.ptr, cols, hipStreamDefault);
+        ag.acc_at_offset(xi, 0, dx.view(src_t.shape));
+    });
+}
+
+// SXPL-DFR: Direct Fact-to-Response decision operator.
+// F_theta(q,R,o_i) = rational( silu(W_q q) * silu(W_r R) * (W_o emb[o_i]) ),
+// s_i = s_base(o_i) + lambda_i * F_theta(q,R,o_i), applied ONLY to option columns A/B/C/D.
+// Zero-init w_dfr_lambda => exact legacy logits; gradients reach w_emb[fact] via R and
+// w_emb[option] via emb[o_i], giving a short direct supervision path that bypasses
+// act_idx_prev routing and the long SLP chain.
+static Var dfr_direct_logits(ModelAutograd& ag, const SXPLModel& m, Var logits, Var v_t_c, Var R_c,
+                             int64_t B, int64_t S, Tensor oracle_ids = Tensor(), Var* compat_out = nullptr) {
+    const int V = m.cfg.vocab;
+    const std::vector<int32_t> opt_ids = {'A', 'B', 'C', 'D'};
+    const int64_t D_dfr = m.p("w_dfr_q")->shape[0];
+    Var qf = ag.silu(ag.linear(ag.reshape(v_t_c, {B * S, v_t_c.t.shape[2]}), m.p("w_dfr_q"), nullptr));
+    Var rf;
+    if (oracle_ids.valid() && oracle_ids.numel() == B * S) {
+        // Oracle distillation: inject the gold fact embedding directly into the decision
+        // operator, bypassing retrieval / active-node routing. Used for the A/B/C/D
+        // structural control experiment (oracle ceiling vs autonomous retrieval).
+        Var oe_gold = ag.embedding(oracle_ids, m.p("w_emb")); // [B*S,D_tok]
+        rf = ag.silu(ag.linear(oe_gold, m.p("w_dfr_r"), nullptr));
+    } else {
+        rf = ag.silu(ag.linear(ag.reshape(R_c, {B * S, R_c.t.shape[2]}), m.p("w_dfr_r"), nullptr));
+    }
+    Var qr = ag.mul(qf, rf); // [B*S,D_dfr]
+    // Persistent device-side option token ids (must NOT live in act_arena: arena resets
+    // during chunked train_step would corrupt ids before the embedding backward reads them).
+    static std::unordered_map<void*, Tensor> opt_id_cache;
+    auto it = opt_id_cache.find(ag.b);
+    if (it == opt_id_cache.end()) {
+        Tensor t(ag.b->malloc_raw(4 * 4), DType::I32, {4}, false);
+        ag.b->copy_h2d(t.ptr, opt_ids.data(), 4 * 4);
+        it = opt_id_cache.emplace(ag.b, t).first;
+    }
+    Tensor ids4 = it->second;
+    Var oe = ag.embedding(ids4, m.p("w_emb")); // [4,D_tok]
+    Var of = ag.linear(oe, m.p("w_dfr_o"), nullptr); // [4,D_dfr]
+    Var of_rep = batch_broadcast_b1(ag, ag.reshape(of, {1, 4 * D_dfr}), B); // [B,4,D_dfr]
+    Var qrr = run_rat(ag, qr, find_rat(m, "rat_dfr", 4, (int)D_dfr, m.cfg.rat_den_floor)); // [B*S,D_dfr]
+    Var F = ag.reshape(ag.bmm_nt(ag.reshape(qrr, {B, S, D_dfr}), ag.reshape(of_rep, {B, 4, D_dfr})),
+                       {B * S, 4}); // [B*S,4] fact-option compatibility score
+    // DFR direct decision: linear 0.05 scaling keeps the branch small without introducing
+    // saturating sigmoid derivatives (which would turn Inf*0 from the CE backward into NaN).
+    // Zero-init w_dfr_lambda => exact legacy logits.
+    Var lam = param_broadcast_rows(ag, m.p("w_dfr_lambda"), 0, B * S, 4);
+    Var Fs = ag.scale(ag.mul(F, lam), 0.05f); // [B*S,4]
+    if (compat_out) *compat_out = F;
+    // Fused 4-column option add: avoids a [B*S,4,V] GEMM (which would allocate ~400MB
+    // in the backward grad arena) and passes dlogits straight through to the parent.
+    int64_t M = B * S;
+    Tensor out = ag.alloc_out({M, V}, DType::BF16).t;
+    sxpl_launch_dfr_option_add((const uint16_t*)logits.t.ptr, (const uint16_t*)Fs.t.ptr,
+                               (uint16_t*)out.ptr, M, V, opt_ids[0], opt_ids[1], opt_ids[2], opt_ids[3],
+                               hipStreamDefault);
+    int li = logits.idx, fi = Fs.idx;
+    Tensor lt = logits.t;
+    return ag.push(out, [&ag, li, fi, lt, M, V, o0 = opt_ids[0], o1 = opt_ids[1], o2 = opt_ids[2], o3 = opt_ids[3]](TapeNode& self) {
+        if (li >= 0) ag.acc_at_offset(li, 0, self.grad.view(lt.shape));
+        if (fi >= 0) {
+            Tensor df = ag.alloc_out({M, 4}, DType::BF16).t;
+            sxpl_launch_dfr_option_bwd((const uint16_t*)self.grad.ptr, (uint16_t*)df.ptr,
+                                       M, V, o0, o1, o2, o3, hipStreamDefault);
+            ag.acc_at_offset(fi, 0, df);
+        }
+    });
+}
 static Var compute_slp_logits(const SXPLModel& m, ModelAutograd& ag, Var H_prev_outer, Tensor act_idx_prev, Var v_t_c,
                               Var* r_out = nullptr, Var ev_msg_c = Var(), Tensor ids_c = Tensor(), int last_pos = -1,
-                              Var mem_K = Var(), Var mem_V = Var()) {
+                              Var mem_K = Var(), Var mem_V = Var(), Tensor oracle_ids = Tensor()) {
     const ModelConfig& c = m.cfg;
     int64_t B = H_prev_outer.t.shape[0], S = v_t_c.t.shape[1];
     int A = c.active_nodes, Ds = c.state_width, C_ev = c.d_ev, D_q = c.d_slp_q, V = c.vocab;
@@ -1218,6 +1300,12 @@ static Var compute_slp_logits(const SXPLModel& m, ModelAutograd& ag, Var H_prev_
     if (r7_head_adapter_enabled()) {
         Var mid = ag.linear(ag.reshape(q_lm_s, {B * S, D_tok}), m.p("w_lm_adapt_a"), nullptr);
         logits = ag.add(logits, ag.linear(mid, m.p("w_lm_adapt_b"), nullptr));
+    }
+    static const bool dfr_on = []() {
+        const char* e = std::getenv("SXPL_DFR"); return !(e && std::atoi(e) == 0);
+    }();
+    if (dfr_on && m.p("w_dfr_lambda") && m.p("w_dfr_q") && m.p("w_dfr_r") && m.p("w_dfr_o")) {
+        logits = dfr_direct_logits(ag, m, logits, v_t_c, r_t, B, S, oracle_ids);
     }
     return logits;
 }
@@ -1562,6 +1650,17 @@ void SXPLModel::build_params() {
     add_mat_p(pool, "w_align_r", (int)c.token_width, (int)c.state_width, 4, "align");
     add_mat_p(pool, "w_align_q", (int)c.token_width, (int)c.token_width, 4, "align");
     add_vec_p(pool, "w_align_gate", (int)c.token_width, "align");
+    // SXPL-DFR (Direct Fact-to-Response): explicit fact-option compatibility operator.
+    // q_feat = silu(linear(v_t, w_dfr_q)), r_feat = silu(linear(R, w_dfr_r)),
+    // o_feat = linear(w_emb[A/B/C/D], w_dfr_o), F_theta = rational(q*r*o),
+    // s_i = s_base(o_i) + w_dfr_lambda * F_theta(q,R,o_i).
+    // w_dfr_lambda zero-init => exact legacy logits until trained.
+    const int D_dfr = D_q;
+    add_mat_p(pool, "w_dfr_q", D_dfr, C_ev, 4, "dfr");
+    add_mat_p(pool, "w_dfr_r", D_dfr, Ds, 4, "dfr");
+    add_mat_p(pool, "w_dfr_o", D_dfr, D_tok, 4, "dfr");
+    add_rat_params(pool, "rat_dfr", 4, D_dfr, "dfr");
+    add_vec_p(pool, "w_dfr_lambda", 4, "dfr"); // zero-init per-option gate => legacy bitwise
 
     P_.clear();
     for (auto* p : pool.params()) P_[p->name] = p;
@@ -1607,7 +1706,7 @@ void SXPLModel::init_weights(uint64_t seed) {
         bool is_2d_big = (p->shape.size() == 2 && p->shape[0] >= 32 && p->shape[1] >= 32);
         if (p->name == "w_emb") {
             vals = randn_vec(p->numel, s, 0.02f);
-        } else if (p->name == "w_lm_adapt_b" || p->name == "w_carm_gate" || p->name == "w_carm_head") {
+        } else if (p->name == "w_lm_adapt_b" || p->name == "w_carm_gate" || p->name == "w_carm_head" || p->name == "w_dfr_lambda") {
             vals.assign((size_t)p->numel, 0.0f); // zero-init residual => bitwise legacy at init
         } else if (p->name == "w_lm_adapt_a") {
             vals = randn_vec(p->numel, s, 0.02f);
@@ -2122,9 +2221,11 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
             // SLP logits: reads previous committed manifold H_{c-1} + CARM episodic memory M_{c-1}.
             const bool r2_cf_on = (lw.cfd > 0.0f || lw.sens > 0.0f) && in.cfd_pairs > 0 && in.cfd_slots.valid();
             Var r_slp;
+            Tensor oracle_c = in.dfr_oracle_ids.valid()
+                ? slice_chunk_flat(in.dfr_oracle_ids, c_glob, B, S) : Tensor();
             Var logits_c = compute_slp_logits(*this, outer_ag, Var(H_cur_t, pH_outer), act_prev_t, ev_vt,
                                               r2_cf_on ? &r_slp : nullptr, ev.ev_msg.t.view({B, S, Ds}), tok_c,
-                                              -1, carm_K_var, carm_V_var);
+                                              -1, carm_K_var, carm_V_var, oracle_c);
             Tensor logits_2d = logits_c.t.view({B * S, V});
 
             if (r2_cf_on && c_glob == in.cfd_chunk) {

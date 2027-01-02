@@ -227,5 +227,10 @@ void sxpl_launch_causal_scan_carry_fwd(const uint16_t* lam, const uint16_t* u, c
 void sxpl_launch_causal_scan_carry_bwd(const uint16_t* d_m, const uint16_t* lam, const uint16_t* u,
                                        const float* m_init, uint16_t* d_lam, uint16_t* d_u, float* d_m_init,
                                        int64_t C, int64_t B, int64_t T, int64_t D, hipStream_t st);
+// SXPL-DFR: 4-column option decision add + exact backward extraction.
+void sxpl_launch_dfr_option_add(const uint16_t* logits, const uint16_t* f4, uint16_t* out,
+                                int64_t M, int V, int o0, int o1, int o2, int o3, hipStream_t st);
+void sxpl_launch_dfr_option_bwd(const uint16_t* dout, uint16_t* df4,
+                                int64_t M, int V, int o0, int o1, int o2, int o3, hipStream_t st);
 
 } // extern "C"

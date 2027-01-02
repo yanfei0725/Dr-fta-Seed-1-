@@ -244,9 +244,11 @@ struct Engine {
         hipMemGetInfo(&free_b2, &total_b);
         free_b = std::max(free_b, free_b2);
         double u = std::max(1.0, (double)B * seg_chunks);
-        double e_oa = (pk_oa_u > 0 ? pk_oa_u : 7.5 * 1048576.0) * u * 1.12 + (64ULL << 20);
-        // R7-STAGE1: +400MB headroom for the optional Rank-64 LM-head adapter [B*S,V] logits add.
-        double e_og = (pk_og_u > 0 ? pk_og_u : 8.5 * 1048576.0) * u * 1.12 + (448ULL << 20);
+        // v2 DFR/CARM/UGD/align: first-step peaks measured ~17MB/u (outer_act) and ~11MB/u (outer_grad);
+        // raise defaults so calibration never hits step-1 OOM.
+        double e_oa = (pk_oa_u > 0 ? std::max(pk_oa_u, 20.0 * 1048576.0) : 20.0 * 1048576.0) * u * 1.12 + (64ULL << 20);
+        // R7-STAGE1 + v2 DFR: +400MB headroom for Rank-64 LM-head adapter, +headroom for align/UGD/CARM grads.
+        double e_og = (pk_og_u > 0 ? std::max(pk_og_u, 13.0 * 1048576.0) : 13.0 * 1048576.0) * u * 1.12 + (448ULL << 20);
         double e_ia = (pk_ia_u > 0 ? pk_ia_u : 22.5 * 1048576.0) * u * 1.12 + (96ULL << 20);
         double e_ig = (pk_ig_b > 0 ? pk_ig_b * 1.08 : 50.0 * 1048576.0) * (double)B + (96ULL << 20);
         size_t oa = (size_t)e_oa, og = (size_t)e_og, ia = (size_t)e_ia, ig = (size_t)e_ig;

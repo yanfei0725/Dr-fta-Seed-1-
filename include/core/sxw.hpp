@@ -181,7 +181,8 @@ inline void load_sxw(const std::string& path, Backend* b, TensorPool& pool, bool
                 p->name.rfind("w_carm_", 0) == 0 || p->name.rfind("b_carm_", 0) == 0 ||
                 p->name.rfind("w_ugd_", 0) == 0 || p->name.rfind("b_ugd_", 0) == 0 ||
                 p->name.rfind("rat_ugd_", 0) == 0 || p->name == "ugd_tau" ||
-                p->name.rfind("w_align_", 0) == 0) continue;
+                p->name.rfind("w_align_", 0) == 0 || p->name.rfind("w_dfr_", 0) == 0 ||
+                p->name.rfind("rat_dfr_", 0) == 0) continue;
             missing.push_back(p->name);
         }
     }

@@ -46,6 +46,7 @@ struct StepInputs {
     int cfd_chunk = -1;               // chunk index containing the CFD answer position
     int cfd_slot = -1;                // token slot within that chunk
     Tensor cfd_slots;                 // R2-CSMPS: per-pair answer slots [cfd_pairs] I32 (overrides cfd_slot when valid)
+    Tensor dfr_oracle_ids;            // SXPL-DFR: [n_chunks*B*S] I32 gold fact token ids (-1 = no oracle at that slot)
 };
 
 struct StepOutput {

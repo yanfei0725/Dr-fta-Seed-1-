@@ -316,3 +316,53 @@ UGD 训练在 step10 确定性 NaN，定位并修掉 5 处实现缺陷，全部�
 - 加 `w_align_*` 后：**49,578,821（49.58M）**，相对原始基线 **+4,782,484 / +10.68%**。其中 `w_lm_adapt_a/b` 1,601,536 默认关闭，`w_align_*` 门控零初始化。
 
 **GitHub 状态**：第三份方案原文要求「不再尝试修改 GitHub」，但用户于 2027-01-02 18:04 明确要求「等你跑完之后把所有优化和修复推送上去」。**按用户最新指令执行推送**，覆盖早先不推 GitHub 的约束；推送目标为 `yanfei0725/Dr-fta-Seed-1-`。
+
+---
+
+## 9. SXPL-DFR 直接事实条件决策升级 + 首步 Arena 修复 + 训练口径吞吐实测（2027-01-02 19:00–19:30）
+
+### 9.1 训练口径吞吐（`sxpl_train.exe`，device 1，B=64, a=1, seg_chunks=1, n_chunks=16, 32768 tok/step）
+
+| 版本 | 稳态 pure tok/s | 稳态 wall tok/s | step 耗时 | fwd / bwd / blapo | VRAM |
+|---|---|---|---|---|---|
+| 671288f + 首步 arena 修复 | **22,180–22,189** | **21,732–21,962** | 1,475 ms | 570 / 876 / 2.0 ms | 12.61 GB |
+| **SXPL-DFR（默认 ON）** | **20,009–22,006** | **21,348–21,573** | 1,487–1,635 ms | 577–664 / 895–944 / 2.1–3.1 ms | 12.61 GB |
+
+- 增量解码快路径只影响推理 `infer_chunk(commit_state=false)`，不改变训练 `train_step` 吞吐。
+- 相对历史 `28,284 wall tok/s` / 稳态 `~23.0–23.3K tok/s`、Baseline `~114K tok/s`，当前 SXPL 训练吞吐处于同一量级；DFR 新增 623,148 参数与兼容评分支路带来约 3–5% 训练开销。
+
+### 9.2 首步 Arena OOM 修复（真实可训练性 bug）
+
+- `tools/model_train/model_train.cpp` 的 `size_sx_arenas()` 在首步校准前使用默认 `e_oa=7.5MB/u`、`e_og=8.5MB/u`，而 CARM/UGD/Align/DFR 叠加后首步实测峰值 `outer_act≈17MB/u`、`outer_grad≈11MB/u`，导致 step 1 直接 `Arena out of memory`。
+- 修复：提高首步默认下限至 `e_oa=20MB/u`、`e_og=13MB/u`，并对已校准峰值取 `std::max(pk_*, 下限)`。修复后 20 步训练零 OOM、零 NaN。
+
+### 9.3 SXPL-DFR 落地（Direct Fact-to-Response Architecture）
+
+按用户提供的 SXPL-DFR 方案，落地「事实直接参与答案决策」主决策支路，保留 SXPL 主体与全部旧能力：
+
+- **新增参数（623,148）**：`w_dfr_q [256,640]`、`w_dfr_r [256,768]`、`w_dfr_o [256,1024]`、`rat_dfr_{a,b,g,s}`、`w_dfr_lambda [4]`（零初始化门控）。总参数 **50,201,969（50.20M）**，相对原始 44,796,337 **+5,405,632 / +12.07%**。
+- **直接兼容性评分算子** `dfr_direct_logits()`：
+  `q_feat=silu(W_q q)`, `r_feat=silu(W_r R)`, `o_feat=W_o emb[A/B/C/D]`,
+  `F_θ(q,R,o_i)=rational(q_feat·r_feat)·o_feat`,
+  `s_i=s_base(o_i)+0.05·λ_i·F_θ(q,R,o_i)`，仅作用于 A/B/C/D 四列。
+  `R` 为 CARM 记忆检索残差 `r_t`（完整 N=512 + M=64 内容寻址，不受 `act_idx_prev` 限制）。
+- **融合 4 列决策 kernel**：`sxpl_launch_dfr_option_add` / `sxpl_launch_dfr_option_bwd`，避免 `[B*S,4,V]` GEMM 的 ~400MB 反向梯度分配；梯度精确透传 `dlogits` 并抽取 4 列回传 `dF`。
+- **bmm batch 广播越界修复**：本后端 `bmm_*` 不支持 batch 维广播，新增 `batch_broadcast_b1()` 先把 `[1,4,D]` 物化为 `[B,4,D]` 并带可微求和反向，消除 DFR 初版 NaN/崩溃根因。
+- **Oracle 通道**：`StepInputs::dfr_oracle_ids` 与 `SXPL_DFR_ORACLE` 注入正确事实 token embedding，绕过检索直接测决策器上限；训练侧已接通，推理侧 `NativeGenerator` 评估通道尚未接通（见 9.5）。
+- **旧 checkpoint 兼容**：`sxw.hpp` 与 `n1_sxw_test.cpp` 跳过列表补 `w_dfr_*` / `rat_dfr_*`；`SXPL_DFR=0` 或零初始化门控下前向逐位等价。
+
+### 9.4 验证结果
+
+- `n1_sxw_test` ALL PASS、`n7_n9_test` ALL PASS（`max_abs=13.625, relL2=0.00000000, top1=OK`）、`test_model_gates` Smoke Done（退出码 0）。
+- DFR 100 步直接监督（`SXPL_FACT_ALIGN_TRAIN=1`）：零 NaN，loss 13.1178 → 0.3886；step3 梯度审计 `w_dfr_q=7.35e-13`、`w_dfr_r=7.03e-13`、`w_dfr_o=7.59e-11`、`rat_dfr_a=1.46e-9`、`w_dfr_lambda=1.47e-8` 全部有限非零。
+- 多 chunk flip 仍 **0/16**（16 组 CARM holdout），核心能力卡点未因 DFR 结构升级而自动突破。
+
+### 9.5 按方案仍未落地 / 需下一阶段
+
+1. **Oracle 推理评估通道**：`NativeGenerator` 的 `evaluate()` 未接 `dfr_oracle_ids`，因此 A/B/C/D 四组对照门槛（Oracle 单/多 chunk flip ≥95%、自主 Recall@K ≥99% 等）尚不能完整测量。
+2. **独立 `L_fact` 检索 CE**：CARM `carm_read()` 内部 score 未暴露给损失，当前用 `pair_cf_sens_loss` 的 `L_cf` + `L_sens` 覆盖答案侧直接监督。
+3. **`L_cons` 条件一致性**：需等价表述 paraphrase 配对数据，当前 CARM C6 数据只有反事实 A/B 对，无 paraphrase 对。
+4. **Entity/Relation/Source 显式事实记录字段**：当前 CARM Key/Value 由 `ev_msg` 派生，未显式拆出 Entity/Relation/Source 槽位。
+5. **分层事实存储（GPU 活跃 + 按需读取）**：未实现。
+
+**判断**：DFR 已把事实到答案的决策路径从长链路缩成单算子，且证明可稳定训练；但要达到方案 §8 的验收门槛，下一步必须先打通 Oracle 推理评估，定位失败在决策器还是检索，再按结论改，不要盲目加大训练。

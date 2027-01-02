@@ -1577,4 +1577,44 @@ void sxpl_launch_causal_scan_carry_bwd(const uint16_t* d_m, const uint16_t* lam,
     int blocks = (int)min((int64_t)4096, (B * D + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
     k_causal_scan_carry_bwd<<<blocks, TPB, 0, st>>>(d_m, lam, u, m_init, d_lam, d_u, d_m_init, C, B, T, D);
 }
+// SXPL-DFR: add 4 option-column decision increments to full logits without a [B*S,4,V] GEMM.
+__global__ void k_dfr_option_add_fwd(const uint16_t* __restrict__ logits,
+                                     const uint16_t* __restrict__ f4,
+                                     uint16_t* __restrict__ out,
+                                     int64_t M, int V, int o0, int o1, int o2, int o3) {
+    int64_t i = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    int64_t stride = (int64_t)gridDim.x * blockDim.x;
+    for (; i < M * V; i += stride) {
+        int64_t r = i / V, c = i % V;
+        float v = bf2f(logits[i]);
+        if (c == o0) v += bf2f(f4[r * 4 + 0]);
+        else if (c == o1) v += bf2f(f4[r * 4 + 1]);
+        else if (c == o2) v += bf2f(f4[r * 4 + 2]);
+        else if (c == o3) v += bf2f(f4[r * 4 + 3]);
+        out[i] = f2bf(v);
+    }
+}
+__global__ void k_dfr_option_bwd(const uint16_t* __restrict__ dout,
+                                 uint16_t* __restrict__ df4,
+                                 int64_t M, int V, int o0, int o1, int o2, int o3) {
+    int64_t r = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (r >= M) return;
+    df4[r * 4 + 0] = dout[r * V + o0];
+    df4[r * 4 + 1] = dout[r * V + o1];
+    df4[r * 4 + 2] = dout[r * V + o2];
+    df4[r * 4 + 3] = dout[r * V + o3];
+}
+void sxpl_launch_dfr_option_add(const uint16_t* logits, const uint16_t* f4, uint16_t* out,
+                                int64_t M, int V, int o0, int o1, int o2, int o3, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int64_t n = M * V;
+    int blocks = (int)min((int64_t)4096, (n + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_dfr_option_add_fwd<<<blocks, TPB, 0, st>>>(logits, f4, out, M, V, o0, o1, o2, o3);
+}
+void sxpl_launch_dfr_option_bwd(const uint16_t* dout, uint16_t* df4,
+                                int64_t M, int V, int o0, int o1, int o2, int o3, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int blocks = (int)((M + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_dfr_option_bwd<<<blocks, TPB, 0, st>>>(dout, df4, M, V, o0, o1, o2, o3);
+}
 } // extern "C"

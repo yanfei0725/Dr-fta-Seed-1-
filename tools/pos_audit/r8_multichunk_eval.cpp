@@ -134,7 +134,7 @@ int main(int argc, char** argv) {
     ModelConfig cfg; SXPLModel sx;
     Backend* b = BackendFactory::create(DeviceType::HIP);
     sx.init(b, cfg, 20261214, true);
-    sx.configure_arenas(1024ULL << 20, 512ULL << 20, 3ULL << 30, 768ULL << 20);
+    sx.configure_arenas(1024ULL << 20, 1024ULL << 20, 3ULL << 30, 768ULL << 20);
     load_sxw(ckpt, b, sx.pool);
     sx.pool.refresh_bf16_shadows(b);
     g_blapo_state_pool = &sx.pool;
@@ -202,6 +202,19 @@ int main(int argc, char** argv) {
         b->copy_h2d(d_rec.ptr, rec.data(), n_elems * 4);
         in.tokens_i32 = d_tok; in.targets_lm_i32 = d_lm;
         in.targets_ast_i32 = d_ast; in.targets_rec_i32 = d_rec;
+        static const bool dfr_oracle = []() {
+            const char* e = std::getenv("SXPL_DFR_ORACLE"); return e && std::atoi(e) != 0;
+        }();
+        if (dfr_oracle) {
+            Tensor d_or = Tensor(b->malloc_raw(n_elems * 4), DType::I32, {(int64_t)n_elems}, false);
+            std::vector<int32_t> ori(n_elems, -1);
+            for (int r = 0; r < B; ++r) {
+                int c = ans_slot[r] / S, t = ans_slot[r] % S;
+                ori[((size_t)c * B + r) * S + t] = gold[r];
+            }
+            b->copy_h2d(d_or.ptr, ori.data(), n_elems * 4);
+            in.dfr_oracle_ids = d_or;
+        }
         LossWeights lw; lw.lm = 1.0f; lw.stable = 0; lw.route = 0;
         if (align_on) {
             Tensor d_ps = Tensor(b->malloc_raw((size_t)P * 4), DType::I32, {P}, false);
@@ -224,7 +237,9 @@ int main(int argc, char** argv) {
                 "w_carm_gate", "w_carm_fuse_gate", "w_ugd_phi", "w_ugd_phi_geom",
                 "w_ugd_phi_bind", "w_ugd_phi_rel", "w_ugd_phi_compat",
                 "w_carm_slot_bias", "w_carm_surp", "b_carm_surp", "w_carm_head",
-                "w_align_r", "w_align_q", "w_align_gate"};
+                "w_align_r", "w_align_q", "w_align_gate",
+                "w_dfr_q", "w_dfr_r", "w_dfr_o", "w_dfr_lambda",
+                "rat_dfr_a", "rat_dfr_b", "rat_dfr_gamma", "rat_dfr_shift"};
             for (auto* p : sx.pool.params()) {
                 bool hit = false;
                 for (auto w : watch) if (p->name == w) { hit = true; break; }
