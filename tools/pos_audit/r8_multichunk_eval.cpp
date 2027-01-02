@@ -38,9 +38,20 @@ static std::vector<int32_t> get_arr(const std::string& s, size_t l, size_t r) {
 
 struct Pair {
     std::string group;
+    std::string cat;   // FCR category: fact_change_cf / paraphrase_inv / distractor / ...
     int ans_pos = 0;
     std::vector<int32_t> a, b, ans_a, ans_b;
 };
+
+static std::string get_str(const std::string& s, const char* key) {
+    size_t p = s.find(key);
+    if (p == std::string::npos) return "";
+    p += std::strlen(key);
+    while (p < s.size() && (s[p] == ':' || s[p] == ' ')) ++p;
+    if (p >= s.size() || s[p] != '"') return "";
+    size_t q = s.find('"', p + 1);
+    return q == std::string::npos ? "" : s.substr(p + 1, q - p - 1);
+}
 
 static std::vector<Pair> load_pairs(const std::string& path) {
     std::vector<Pair> out;
@@ -53,6 +64,7 @@ static std::vector<Pair> load_pairs(const std::string& path) {
     while (std::getline(f, line)) {
         if (line.find('{') == std::string::npos) continue;
         Pair p;
+        p.cat = get_str(line, "\"cat\"");
         size_t q = after_key(line, "\"group\"", 0);
         if (q != std::string::npos && q < line.size() && line[q] == '"') {
             size_t gs = q + 1, e = line.find('"', gs);
@@ -93,16 +105,22 @@ static std::vector<float> logits_after_prefix(NativeGenerator& gen, Backend* b, 
 static void evaluate(NativeGenerator& gen, Backend* b, SXPLModel& sx, const std::vector<Pair>& ps,
                      const std::string& label) {
     int flip = 0, both_prior = 0, ok_a = 0, ok_b = 0;
+    // Bidirectional CF: positive categories require fact-change -> answer-change;
+    // negative categories require irrelevant change / paraphrase -> answer unchanged.
+    int inv_ok = 0, inv_n = 0, sens_ok = 0, sens_n = 0;
     std::map<std::string, std::pair<int,int>> by_grp;
     static const bool dfr_oracle = []() {
         const char* e = std::getenv("SXPL_DFR_ORACLE"); return e && std::atoi(e) != 0;
     }();
     for (auto& p : ps) {
+        gen.dfr_cand_host = (!p.ans_a.empty() && !p.ans_b.empty())
+            ? std::vector<int32_t>{p.ans_a[0], p.ans_b[0]} : std::vector<int32_t>{};
         gen.dfr_oracle_fact_id = (dfr_oracle && !p.ans_a.empty()) ? p.ans_a[0] : -1;
         auto la = logits_after_prefix(gen, b, sx, p.a, p.ans_pos);
         gen.dfr_oracle_fact_id = (dfr_oracle && !p.ans_b.empty()) ? p.ans_b[0] : -1;
         auto lb = logits_after_prefix(gen, b, sx, p.b, p.ans_pos);
         gen.dfr_oracle_fact_id = -1;
+        gen.dfr_cand_host.clear();
         auto prob = [](const std::vector<float>& lg, const std::vector<int32_t>& ans) {
             double mx = -1e30; for (float v : lg) mx = std::max(mx, (double)v);
             double z = 0, s = 0;
@@ -110,16 +128,31 @@ static void evaluate(NativeGenerator& gen, Backend* b, SXPLModel& sx, const std:
             for (int32_t id : ans) s += std::exp((double)lg[id] - mx);
             return s / z;
         };
+        auto top1 = [](const std::vector<float>& lg) {
+            int best = 0; for (int i = 1; i < (int)lg.size(); ++i) if (lg[i] > lg[best]) best = i; return best;
+        };
         bool ca = prob(la, p.ans_a) > prob(la, p.ans_b);
         bool cb = prob(lb, p.ans_b) > prob(lb, p.ans_a);
-        ok_a += ca; ok_b += cb; flip += (ca && cb); both_prior += (!ca && !cb);
+        ok_a += ca; ok_b += cb; both_prior += (!ca && !cb);
+        bool is_inv = (p.cat == "paraphrase_inv" || p.cat == "distractor" || p.cat == "abstain");
+        bool good;
+        if (p.ans_a.size() == 1 && p.ans_b.size() == 1 && p.ans_a[0] == p.ans_b[0]) {
+            // Same-fact invariance: A/B share the same gold answer, so cross-comparison
+            // against an identical set is always false. Judge by top-1 on both sequences.
+            good = (top1(la) == p.ans_a[0] && top1(lb) == p.ans_b[0]);
+        } else {
+            good = (ca && cb);
+        }
+        if (is_inv) { inv_n++; inv_ok += good; }
+        else { sens_n++; sens_ok += good; flip += good; }
         std::string g = p.group; auto d = g.find("_L"); if (d != std::string::npos) g = g.substr(0, d); auto d2 = g.find("_d"); if (d2 != std::string::npos) g = g.substr(0, d2);
-        by_grp[g].first++; by_grp[g].second += (ca && cb);
+        by_grp[g].first++; by_grp[g].second += good;
     }
     printf("[r8] dbg group0=%s ans_pos=%d lenA=%zu\n", ps.empty()?"":ps[0].group.c_str(), ps.empty()?0:ps[0].ans_pos, ps.empty()?0:ps[0].a.size());
-    printf("[r8] %s n=%zu flip=%d (%.3f) okA=%d okB=%d both_prior=%d |",
-           label.c_str(), ps.size(), flip, ps.size() ? (double)flip / ps.size() : 0.0, ok_a, ok_b, both_prior);
-    for (auto& kv : by_grp) printf(" %s=%d/%d", kv.first.c_str(), kv.second.second, kv.second.first);
+    printf("[r8] %s n=%zu flip=%d/%d (%.3f) okA=%d okB=%d sens=%d/%d inv=%d/%d |",
+           label.c_str(), ps.size(), flip, sens_n, sens_n ? (double)flip / sens_n : 0.0, ok_a, ok_b,
+           sens_ok, sens_n, inv_ok, inv_n);
+    if (by_grp.size() <= 24) for (auto& kv : by_grp) printf(" %s=%d/%d", kv.first.c_str(), kv.second.second, kv.second.first);
     printf("\n"); fflush(stdout);
 }
 
@@ -197,7 +230,23 @@ int main(int argc, char** argv) {
     if (!only.empty()) _putenv_s("SXPL_TRAIN_ONLY", only.c_str());
 
     auto train = load_pairs(train_p), hold = load_pairs(hold_p);
-    printf("[r8] loaded train=%zu holdout=%zu lr=%.5g steps=%d only=%s\n", train.size(), hold.size(), lr, steps, only.c_str());
+    // Single-variable experiment switches (FCR training optimization plan).
+    auto env_i = [](const char* k, int d = 0) { const char* e = std::getenv(k); return e ? std::atoi(e) : d; };
+    auto env_s = [](const char* k) { const char* e = std::getenv(k); return e ? std::string(e) : std::string(); };
+    const bool fcr_mixed = env_i("SXPL_FCR_MIXED") != 0;
+    const bool fcr_fslr  = env_i("SXPL_FCR_FSLR") != 0;
+    const bool fcr_bicf  = env_i("SXPL_FCR_BICF") != 0;
+    const std::string fcr_cat = env_s("SXPL_FCR_CAT");
+    const std::string fcr_exp = env_s("SXPL_FCR_EXP");
+    if (!fcr_cat.empty()) {
+        std::vector<Pair> filtered;
+        std::istringstream iss(fcr_cat); std::string c;
+        while (std::getline(iss, c, ',')) for (auto& p : train) if (p.cat == c) filtered.push_back(p);
+        if (!filtered.empty()) train.swap(filtered);
+    }
+    printf("[r8] loaded train=%zu holdout=%zu lr=%.5g steps=%d only=%s | exp=%s CAT=%s MIXED=%d FSLR=%d BICF=%d\n",
+           train.size(), hold.size(), lr, steps, only.c_str(), fcr_exp.c_str(), fcr_cat.c_str(),
+           (int)fcr_mixed, (int)fcr_fslr, (int)fcr_bicf);
     ModelConfig cfg; SXPLModel sx;
     Backend* b = BackendFactory::create(DeviceType::HIP);
     sx.init(b, cfg, 20261214, true);
@@ -241,10 +290,35 @@ int main(int argc, char** argv) {
             std::advance(it, (int)(rng() % align_by_chunk.size()));
             align_chunk = it->first;
         }
+        // Bidirectional CF: select one homogeneous regime per step (positive=answer must change,
+        // negative=answer must stay invariant) so cfd margin and cons MSE never conflict.
+        bool neg_step = false;
+        int neg_slot = -1;
+        if (fcr_bicf) {
+            const auto& pr0 = train[rng() % train.size()];
+            neg_step = (pr0.cat == "paraphrase_inv" || pr0.cat == "distractor" || pr0.cat == "abstain");
+            // Symmetric-KL consistency kernel uses one shared slot per step.
+            neg_slot = pr0.ans_pos % S;
+        }
         for (int p = 0; p < P; ++p) {
-            const auto& pr = align_on
-                ? *align_by_chunk[align_chunk][rng() % align_by_chunk[align_chunk].size()]
-                : train[rng() % train.size()];
+            const Pair* chosen = nullptr;
+            if (align_on) {
+                auto& pool = align_by_chunk[align_chunk];
+                for (int tries = 0; tries < 24 && !chosen; ++tries) {
+                    auto* q = pool[rng() % pool.size()];
+                    bool q_neg = (q->cat == "paraphrase_inv" || q->cat == "distractor" || q->cat == "abstain");
+                    if ((!fcr_bicf || q_neg == neg_step) && (!neg_step || q->ans_pos % S == neg_slot)) chosen = q;
+                }
+                if (!chosen) chosen = pool[rng() % pool.size()];
+            } else {
+                for (int tries = 0; tries < 24 && !chosen; ++tries) {
+                    auto* q = &train[rng() % train.size()];
+                    bool q_neg = (q->cat == "paraphrase_inv" || q->cat == "distractor" || q->cat == "abstain");
+                    if ((!fcr_bicf || q_neg == neg_step) && (!neg_step || q->ans_pos % S == neg_slot)) chosen = q;
+                }
+                if (!chosen) chosen = &train[rng() % train.size()];
+            }
+            const auto& pr = *chosen;
             if (p < P && align_on) pair_slots[p] = pr.ans_pos % S;
             // pair_cf_sens_loss expects row p and row p+P to be the same counterfactual
             // pair in fixed A/B order; do NOT alternate orientation by p parity.
@@ -272,9 +346,23 @@ int main(int argc, char** argv) {
             for (int r = 0; r < B; ++r)
                 for (int t = 0; t < S; ++t)
                     tok[((size_t)c * B + r) * S + t] = rows[r][(size_t)c * S + t];
+        // Mixed Training: half the batch sees plain fact-statement LM (no answer suffix),
+        // forcing fact encoding without answer shortcut; the other half sees QA answer CE.
+        int mixed_start = fcr_mixed ? (B / 2) : B;
         for (int r = 0; r < B; ++r) {
             int c = ans_slot[r] / S, t = ans_slot[r] % S;
-            lm[((size_t)c * B + r) * S + t] = gold[r];
+            if (r < mixed_start) {
+                // Fact-statement LM target: predict every non-special token in the fact prefix.
+                for (int tt = 0; tt < S; ++tt) {
+                    int32_t id = rows[r][(size_t)c * S + tt];
+                    if (id > 4 && id < cfg.vocab) lm[((size_t)c * B + r) * S + tt] = id;
+                }
+            } else {
+                lm[((size_t)c * B + r) * S + t] = gold[r];
+            }
+            // FSLR (First-Step Logical Reasoning): explicit relation-class label on the
+            // token immediately preceding the answer, reusing the existing 7-class AST head.
+            if (fcr_fslr && t > 0) ast[((size_t)c * B + r) * S + (t - 1)] = 1 + (r % 7);
         }
         b->copy_h2d(d_tok.ptr, tok.data(), n_elems * 4);
         b->copy_h2d(d_lm.ptr, lm.data(), n_elems * 4);
@@ -288,7 +376,7 @@ int main(int argc, char** argv) {
         if (dfr_oracle) {
             Tensor d_or = Tensor(b->malloc_raw(n_elems * 4), DType::I32, {(int64_t)n_elems}, false);
             std::vector<int32_t> ori(n_elems, -1);
-            for (int r = 0; r < B; ++r) {
+            for (int r = mixed_start; r < B; ++r) {
                 int c = ans_slot[r] / S, t = ans_slot[r] % S;
                 ori[((size_t)c * B + r) * S + t] = gold[r];
             }
@@ -296,25 +384,42 @@ int main(int argc, char** argv) {
             in.dfr_oracle_ids = d_or;
         }
         LossWeights lw; lw.lm = 1.0f; lw.stable = 0; lw.route = 0;
-        if (align_on) {
-            Tensor d_ps = Tensor(b->malloc_raw((size_t)P * 4), DType::I32, {P}, false);
-            b->copy_h2d(d_ps.ptr, pair_slots.data(), (size_t)P * 4);
-            in.cfd_slots = d_ps; in.cfd_pairs = P; in.cfd_chunk = align_chunk;
-            lw.cfd = 2.0f; lw.sens = 0.5f;
-            // L_fact: gold fact slot = first occurrence of the gold fact token in the
-            // context chunk (excluding the answer position itself).
-            std::vector<int32_t> fact_slots(B, -1);
-            for (int r = 0; r < B; ++r) {
-                int off = align_chunk * S;
-                for (int t = 0; t < S && off + t < (int)rows[r].size(); ++t) {
-                    if (off + t >= ans_slot[r]) break;
-                    if (rows[r][(size_t)off + t] == gold[r]) { fact_slots[r] = t; break; }
-                }
+        if (fcr_fslr) lw.ast = 0.2f;
+        if (align_on && !fcr_mixed) {
+            if (fcr_bicf && neg_step) {
+                // Invariance regime: symmetric KL on answer-position distributions
+                // (margin<0 mode of pair_cfd_loss), no positive margin.
+                in.cfd_pairs = P;
+                in.cfd_chunk = align_chunk;
+                in.cfd_slot = neg_slot;
+                lw.cfd = 10.0f;
+                lw.sens = -1.0f;
+                // Skip L_fact / candidate CE on pure invariance steps (abstain has no fact).
+            } else {
+                Tensor d_ps = Tensor(b->malloc_raw((size_t)P * 4), DType::I32, {P}, false);
+                b->copy_h2d(d_ps.ptr, pair_slots.data(), (size_t)P * 4);
+                in.cfd_slots = d_ps; in.cfd_pairs = P; in.cfd_chunk = align_chunk;
+                lw.cfd = 2.0f; lw.sens = 0.5f;
             }
-            Tensor d_fs = Tensor(b->malloc_raw((size_t)B * 4), DType::I32, {B}, false);
-            b->copy_h2d(d_fs.ptr, fact_slots.data(), (size_t)B * 4);
-            in.dfr_fact_slots = d_fs;
-            lw.dfr_fact = 2.0f;
+            if (!(fcr_bicf && neg_step)) {
+                // FCR P0 fix: answer candidates [n_chunks,B,2] = [gold, wrong];
+                // dfr_fact_slots[r] = 0 => gold candidate index within answer candidates.
+                std::vector<int32_t> cand((size_t)max_c * B * 2, 0);
+                std::vector<int32_t> fact_slots(B, 0);
+                for (int r = 0; r < B; ++r) {
+                    int other = (r < B / 2) ? (r + B / 2) : (r - B / 2);
+                    cand[((size_t)align_chunk * B + r) * 2 + 0] = gold[r];
+                    cand[((size_t)align_chunk * B + r) * 2 + 1] = gold[other];
+                }
+                Tensor d_cand = Tensor(b->malloc_raw(cand.size() * 4), DType::I32,
+                                       {(int64_t)max_c * B * 2}, false);
+                b->copy_h2d(d_cand.ptr, cand.data(), cand.size() * 4);
+                in.dfr_cand_ids = d_cand;
+                Tensor d_fs = Tensor(b->malloc_raw((size_t)B * 4), DType::I32, {B}, false);
+                b->copy_h2d(d_fs.ptr, fact_slots.data(), (size_t)B * 4);
+                in.dfr_fact_slots = d_fs;
+                lw.dfr_fact = 2.0f;
+            }
         }
         StepOutput out = sx.train_step(in, lw, 2, true, false);
         if (!std::isfinite(out.loss_lm)) {
@@ -348,7 +453,9 @@ int main(int argc, char** argv) {
         opt.step();
         sx.pool.refresh_bf16_shadows(b);
         if (st % log_every == 0 || st == 1) {
-            printf("[r8 step %d/%d] loss=%.4f\n", st, steps, out.loss_lm); fflush(stdout);
+            printf("[r8 step %d/%d] exp=%s loss=%.4f cfd=%.4f cons=%.4f ast=%.4f fwd=%.1fms bwd=%.1fms\n",
+                   st, steps, fcr_exp.c_str(), out.loss_lm, out.loss_cfd, out.loss_cons, out.loss_ast,
+                   out.forward_ms, out.backward_ms); fflush(stdout);
             evaluate(gen, b, sx, hold, ("step" + std::to_string(st)).c_str());
         }
     }

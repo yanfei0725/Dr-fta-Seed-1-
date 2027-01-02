@@ -1132,8 +1132,11 @@ static Var batch_broadcast_b1(ModelAutograd& ag, Var x, int64_t rows) {
 // Zero-init w_dfr_lambda => exact legacy logits; gradients reach w_emb[fact] via R and
 // w_emb[option] via emb[o_i], giving a short direct supervision path that bypasses
 // act_idx_prev routing and the long SLP chain.
+// FCR P0 fix: `cand_ids` is the ANSWER CANDIDATE token list [B, K], NOT context fact tokens.
+// F_theta(q,f,a_i) scores how well candidate a_i matches (question, fact), and the fused
+// kernel adds the increment to logits[:, cand_ids] only.
 static Var dfr_direct_logits(ModelAutograd& ag, const SXPLModel& m, Var logits, Var v_t_c, Var R_c,
-                             int64_t B, int64_t S, Tensor oracle_ids = Tensor(), Tensor ctx_ids = Tensor(),
+                             int64_t B, int64_t S, Tensor oracle_ids = Tensor(), Tensor cand_ids = Tensor(),
                              Var* fact_score_out = nullptr) {
     const int V = m.cfg.vocab;
     const std::vector<int32_t> opt_ids = {'A', 'B', 'C', 'D'};
@@ -1231,33 +1234,32 @@ static Var dfr_direct_logits(ModelAutograd& ag, const SXPLModel& m, Var logits, 
             ag.acc_at_offset(fi, 0, df);
         }
     });
-    // Context-fact candidate branch: open factual QA answers are words appearing in the
-    // context (e.g. 北京/上海), not A/B/C/D letters. Score every context token with the same
-    // F_theta and scatter onto its logit column. Works for both full-block (S_q=S) and
-    // last-token inference (S_q=1).
-    if (ctx_ids.valid() && ctx_ids.numel() >= B && m.p("w_dfr_ctx_lambda")) {
-        int64_t S_q = M / B, S_ids = ctx_ids.numel() / B;
-        Tensor ctx_t = ctx_ids.view({B, S_ids});
-        Var oe_ctx = ag.embedding(ctx_t, m.p("w_emb")); // [B*S_ids,D_tok]
-        Var of_ctx = ag.linear(oe_ctx, m.p("w_dfr_o"), nullptr); // [B*S_ids,D_dfr]
-        Var f_ctx = ag.bmm_nt(ag.reshape(qrr, {B, S_q, D_dfr}), ag.reshape(of_ctx, {B, S_ids, D_dfr}));
-        // [B,S_q,S_ids] fact-option compatibility scores over context candidates
-        if (fact_score_out) *fact_score_out = f_ctx;
-        Var lam_c = ag.reshape(param_broadcast_rows(ag, m.p("w_dfr_ctx_lambda"), 0, B * S_q * S_ids, 1),
-                               {B, S_q, S_ids});
-        Var fc = ag.scale(ag.mul(f_ctx, lam_c), 0.5f);
-        Tensor ctx_out = ag.alloc_out({M, V}, DType::BF16).t;
+    // Answer-candidate compatibility branch: F_theta(q, f, a_i) for every candidate a_i in
+    // cand_ids [B,K]. Increments are scattered ONLY to logits[:, cand_ids[a_i]], so fact
+    // conditioning directly changes the relative advantage of competing ANSWER candidates.
+    if (cand_ids.valid() && cand_ids.numel() >= B && m.p("w_dfr_ctx_lambda")) {
+        int64_t S_q = M / B, K_cand = cand_ids.numel() / B;
+        Tensor cand_t = cand_ids.view({B, K_cand});
+        Var oe_cand = ag.embedding(cand_t, m.p("w_emb")); // [B*K_cand,D_tok]
+        Var of_cand = ag.linear(oe_cand, m.p("w_dfr_o"), nullptr); // [B*K_cand,D_dfr]
+        Var f_cand = ag.bmm_nt(ag.reshape(qrr, {B, S_q, D_dfr}), ag.reshape(of_cand, {B, K_cand, D_dfr}));
+        // [B,S_q,K_cand] answer-candidate compatibility scores
+        if (fact_score_out) *fact_score_out = f_cand;
+        Var lam_c = ag.reshape(param_broadcast_rows(ag, m.p("w_dfr_ctx_lambda"), 0, B * S_q * K_cand, 1),
+                               {B, S_q, K_cand});
+        Var fc = ag.scale(ag.mul(f_cand, lam_c), 0.5f);
+        Tensor cand_out = ag.alloc_out({M, V}, DType::BF16).t;
         sxpl_launch_dfr_ctx_add((const uint16_t*)logits.t.ptr, (const uint16_t*)fc.t.ptr,
-                                (const int32_t*)ctx_t.ptr, (uint16_t*)ctx_out.ptr,
-                                (int)B, (int)S_q, V, (int)S_ids, hipStreamDefault);
+                                (const int32_t*)cand_t.ptr, (uint16_t*)cand_out.ptr,
+                                (int)B, (int)S_q, V, (int)K_cand, hipStreamDefault);
         int lgi = logits.idx, fci = fc.idx;
         Tensor lgt = logits.t;
-        logits = ag.push(ctx_out, [&ag, lgi, fci, lgt, ctx_t, B, S_q, V, S_ids](TapeNode& self) {
+        logits = ag.push(cand_out, [&ag, lgi, fci, lgt, cand_t, B, S_q, V, K_cand](TapeNode& self) {
             if (lgi >= 0) ag.acc_at_offset(lgi, 0, self.grad.view(lgt.shape));
             if (fci >= 0) {
-                Tensor df = ag.alloc_out({B, S_q, S_ids}, DType::BF16).t;
-                sxpl_launch_dfr_ctx_bwd((const uint16_t*)self.grad.ptr, (const int32_t*)ctx_t.ptr,
-                                        (uint16_t*)df.ptr, (int)B, (int)S_q, V, (int)S_ids, hipStreamDefault);
+                Tensor df = ag.alloc_out({B, S_q, K_cand}, DType::BF16).t;
+                sxpl_launch_dfr_ctx_bwd((const uint16_t*)self.grad.ptr, (const int32_t*)cand_t.ptr,
+                                        (uint16_t*)df.ptr, (int)B, (int)S_q, V, (int)K_cand, hipStreamDefault);
                 ag.acc_at_offset(fci, 0, df);
             }
         });
@@ -1267,7 +1269,7 @@ static Var dfr_direct_logits(ModelAutograd& ag, const SXPLModel& m, Var logits, 
 static Var compute_slp_logits(const SXPLModel& m, ModelAutograd& ag, Var H_prev_outer, Tensor act_idx_prev, Var v_t_c,
                               Var* r_out = nullptr, Var ev_msg_c = Var(), Tensor ids_c = Tensor(), int last_pos = -1,
                               Var mem_K = Var(), Var mem_V = Var(), Tensor oracle_ids = Tensor(),
-                              Var* fact_score_out = nullptr) {
+                              Tensor cand_ids = Tensor(), Var* fact_score_out = nullptr) {
     const ModelConfig& c = m.cfg;
     int64_t B = H_prev_outer.t.shape[0], S = v_t_c.t.shape[1];
     int A = c.active_nodes, Ds = c.state_width, C_ev = c.d_ev, D_q = c.d_slp_q, V = c.vocab;
@@ -1380,7 +1382,7 @@ static Var compute_slp_logits(const SXPLModel& m, ModelAutograd& ag, Var H_prev_
         const char* e = std::getenv("SXPL_DFR"); return !(e && std::atoi(e) == 0);
     }();
     if (dfr_on && m.p("w_dfr_lambda") && m.p("w_dfr_q") && m.p("w_dfr_r") && m.p("w_dfr_o")) {
-        logits = dfr_direct_logits(ag, m, logits, v_t_c, r_t, B, S, oracle_ids, ids_c, fact_score_out);
+        logits = dfr_direct_logits(ag, m, logits, v_t_c, r_t, B, S, oracle_ids, cand_ids, fact_score_out);
     }
     return logits;
 }
@@ -2356,22 +2358,38 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
             Var r_slp;
             Tensor oracle_c = in.dfr_oracle_ids.valid()
                 ? slice_chunk_flat(in.dfr_oracle_ids, c_glob, B, S) : Tensor();
+            Tensor cand_c;
+            if (in.dfr_cand_ids.valid()) {
+                int64_t Kc = in.dfr_cand_ids.numel() / (int64_t)(in.n_chunks * B);
+                cand_c = Tensor((char*)in.dfr_cand_ids.ptr + (size_t)c_glob * B * Kc * 4,
+                                DType::I32, {B, Kc}, false);
+            }
             Var fact_score_c;
             Var logits_c = compute_slp_logits(*this, outer_ag, Var(H_cur_t, pH_outer), act_prev_t, ev_vt,
                                               r2_cf_on ? &r_slp : nullptr, ev.ev_msg.t.view({B, S, Ds}), tok_c,
-                                              -1, carm_K_var, carm_V_var, oracle_c,
+                                              -1, carm_K_var, carm_V_var, oracle_c, cand_c,
                                               (lw.dfr_fact > 0.0f) ? &fact_score_c : nullptr);
             Tensor logits_2d = logits_c.t.view({B * S, V});
 
             if (r2_cf_on && c_glob == in.cfd_chunk) {
-                // R2-CSMPS C: strict per-pair answer slots + L_cf + L_sens on SLP readout only.
                 Tensor lcfd = outer_act_->alloc_shape({1}, DType::F32);
                 Tensor tgt_c = slice_chunk_flat(in.targets_lm_i32, c_glob, B, S);
-                Var cr = outer_ag.pair_cf_sens_loss(Var(logits_2d, logits_c.idx),
-                                                    r_slp, tgt_c, in.cfd_slots, in.cfd_pairs, S, V, Ds,
-                                                    2.0f, 1.0f, lw.cfd, lw.sens, lcfd);
-                loss_roots.push_back(cr);
-                cfd_vals.push_back(lcfd);
+                if (lw.sens < 0.0f) {
+                    // FCR bidirectional CF negative regime: symmetric KL between A/B
+                    // answer-position distributions (margin<0 selects consistency mode).
+                    float gscale = lw.cfd / (float)(2 * in.cfd_pairs);
+                    Var cr = outer_ag.pair_cfd_loss(Var(logits_2d, logits_c.idx), tgt_c, in.cfd_pairs, S, in.cfd_slot,
+                                                    -1.0f, gscale, lcfd);
+                    loss_roots.push_back(cr);
+                    cfd_vals.push_back(lcfd);
+                } else {
+                    // R2-CSMPS C: strict per-pair answer slots + L_cf + L_sens on SLP readout only.
+                    Var cr = outer_ag.pair_cf_sens_loss(Var(logits_2d, logits_c.idx),
+                                                        r_slp, tgt_c, in.cfd_slots, in.cfd_pairs, S, V, Ds,
+                                                        2.0f, 1.0f, lw.cfd, lw.sens, lcfd);
+                    loss_roots.push_back(cr);
+                    cfd_vals.push_back(lcfd);
+                }
             } else if (lw.cfd > 0.0f && in.cfd_pairs > 0 && c_glob == in.cfd_chunk && in.cfd_slot >= 0 && in.cfd_slot < S) {
                 // E4 CFD legacy path (single shared slot) preserved bitwise.
                 Tensor lcfd = outer_act_->alloc_shape({1}, DType::F32);
@@ -2391,8 +2409,8 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
                 loss_roots.push_back(r);
                 lm_logs.push_back({loss_s, pred_t, c_glob});
             }
-            // SXPL-DFR L_fact: retrieval CE over context-fact candidate scores, supervising
-            // F_theta(q,R,o_i) directly (correct fact must out-score competing context facts).
+            // SXPL-DFR L_decision: CE over ANSWER candidate scores F_theta(q,f,a_i),
+            // supervising the correct answer against competing answer candidates.
             if (lw.dfr_fact > 0.0f && fact_score_c.t.valid() && in.dfr_fact_slots.valid()
                 && in.dfr_fact_slots.numel() == B && c_glob == in.cfd_chunk) {
                 Tensor loss_s = outer_act_->alloc_shape({1}, DType::F32);
@@ -3047,7 +3065,7 @@ void SXPLModel::make_initial_state_tensors(int B, Arena& arena, Tensor& H, Tenso
 void SXPLModel::infer_chunk(const Tensor& ids_in_BS, Tensor& H_io, Tensor& pos_io, Tensor& z_io, Tensor& act_idx_io, Tensor& F_io,
                             Tensor& logits_out, Arena& scratch_arena, bool commit_state,
                             Tensor nbr_idx_override, Tensor* w_edge_out, Tensor* nbr_idx_out, int active_len,
-                            Tensor oracle_ids) {
+                            Tensor oracle_ids, Tensor cand_ids) {
     const ModelConfig& c = cfg;
     int B = (int)ids_in_BS.shape[0], S = (int)ids_in_BS.shape[1];
     bool last_only = (active_len > 0);
@@ -3135,7 +3153,7 @@ void SXPLModel::infer_chunk(const Tensor& ids_in_BS, Tensor& H_io, Tensor& pos_i
     }
     Var logits = compute_slp_logits(*this, ag, Var(H_io.view({B, N, Ds}), -1), act_idx_io, v_slp,
                                     nullptr, ev_msg_slp, ids_in_BS.view({B, S}),
-                                    last_only ? last_pos : -1, mem_K, mem_V, oracle_c);
+                                    last_only ? last_pos : -1, mem_K, mem_V, oracle_c, cand_ids);
     if (commit_state && carm_memory_enabled() && carm_B == B) {
         CarmMem cm = carm_write_chunk(ag, *this, mem_K, mem_V, ev.v_t, ev.ev_msg,
                                       1.0f / std::sqrt((float)cfg.d_slp_q));

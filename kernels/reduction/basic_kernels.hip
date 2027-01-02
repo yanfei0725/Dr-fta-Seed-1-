@@ -773,6 +773,30 @@ __global__ void k_pair_cfd_loss(const uint16_t* logits, const int32_t* targets, 
         __syncthreads();
     }
     float lseA = mxA + logf(sM[0]), lseB = mxB + logf(sS[0]);
+    // FCR bidirectional CF: margin < 0 => symmetric KL consistency on answer-position
+    // distributions (same fact under paraphrase / irrelevant distractor / abstention).
+    // No target dependence, so it also covers abstain where yA != yB.
+    if (margin < 0.f) {
+        float kl = 0.f;
+        for (int v = tid; v < V; v += blockDim.x) {
+            float pa = expf(bf2f(LA[v]) - lseA), pb = expf(bf2f(LB[v]) - lseB);
+            kl += pa * (bf2f(LA[v]) - lseA - bf2f(LB[v]) + lseB)
+                + pb * (bf2f(LB[v]) - lseB - bf2f(LA[v]) + lseA);
+        }
+        sM[tid] = kl;
+        __syncthreads();
+        for (int k = TPB / 2; k > 0; k >>= 1) {
+            if (tid < k) sM[tid] += sM[tid + k];
+            __syncthreads();
+        }
+        if (tid == 0) atomicAdd(loss_out, sM[0] / (float)(2 * P_half));
+        for (int v = tid; v < V; v += blockDim.x) {
+            float pa = expf(bf2f(LA[v]) - lseA), pb = expf(bf2f(LB[v]) - lseB);
+            dLA[v] = f2bf(gscale * (pa - pb) / (float)P_half);
+            dLB[v] = f2bf(gscale * (pb - pa) / (float)P_half);
+        }
+        return;
+    }
     float d1 = (bf2f(LA[yA]) - lseA) - (bf2f(LB[yA]) - lseB);
     float d2 = (bf2f(LB[yB]) - lseB) - (bf2f(LA[yB]) - lseA);
     float a1 = (d1 < margin) ? 1.f : 0.f, a2 = (d2 < margin) ? 1.f : 0.f;

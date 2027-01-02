@@ -48,7 +48,8 @@ struct StepInputs {
     int cfd_slot = -1;                // token slot within that chunk
     Tensor cfd_slots;                 // R2-CSMPS: per-pair answer slots [cfd_pairs] I32 (overrides cfd_slot when valid)
     Tensor dfr_oracle_ids;            // SXPL-DFR: [n_chunks*B*S] I32 gold fact token ids (-1 = no oracle at that slot)
-    Tensor dfr_fact_slots;            // SXPL-DFR L_fact: [B] I32 index of gold fact within the context candidate list
+    Tensor dfr_fact_slots;            // SXPL-DFR L_fact: [B] I32 index of gold ANSWER within dfr_cand_ids
+    Tensor dfr_cand_ids;              // SXPL-DFR: [n_chunks, B, K_cand] I32 answer-candidate token ids
 };
 
 struct StepOutput {
@@ -180,7 +181,7 @@ public:
     void infer_chunk(const Tensor& ids_in_BS, Tensor& H_io, Tensor& pos_io, Tensor& z_io, Tensor& act_idx_io, Tensor& F_io,
                      Tensor& logits_out, Arena& scratch_arena, bool commit_state = true,
                      Tensor nbr_idx_override = Tensor(), Tensor* w_edge_out = nullptr, Tensor* nbr_idx_out = nullptr,
-                     int active_len = 0, Tensor oracle_ids = Tensor());
+                     int active_len = 0, Tensor oracle_ids = Tensor(), Tensor cand_ids = Tensor());
 
     // Write JSON visualization snapshot of manifold geometry, AGE states, AST G/S/X edges and OASP groups
     void save_manifold_snapshot_json(const StepInputs& in, const std::string& json_path);

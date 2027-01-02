@@ -1,0 +1,34 @@
+{
+  "seed": 20270102,
+  "total": 3000,
+  "splits": {
+    "train": 1500,
+    "val": 600,
+    "test": 900
+  },
+  "categories": {
+    "fact_change_cf": 900,
+    "paraphrase_inv": 600,
+    "distractor": 450,
+    "entity_relation": 450,
+    "multichunk_update": 300,
+    "abstain": 300
+  },
+  "files": {
+    "train": {
+      "path": "K:\\SXPL4D\\data\\fcr_train.jsonl",
+      "count": 1500,
+      "sha256": "e017cffc1a3c51adebbe7993416c7466805a7c2e29b11f260df0fbd826e1029c"
+    },
+    "val": {
+      "path": "K:\\SXPL4D\\data\\fcr_val.jsonl",
+      "count": 600,
+      "sha256": "58de230b793d4ca6c0970f37286a21165ce6d158e85ea803721a39a83c43a40a"
+    },
+    "test": {
+      "path": "K:\\SXPL4D\\data\\fcr_test.jsonl",
+      "count": 900,
+      "sha256": "c510c1de1b3516dfb6333ab6eadc06e4981900383d4b2fd3b2e6761503e1ace0"
+    }
+  }
+}

@@ -554,6 +554,9 @@ public:
     // operator at every eval step, bypassing retrieval. Used for A/B/C/D oracle ceiling tests.
     int32_t dfr_oracle_fact_id = -1;
     void* d_oracle_ids = nullptr;
+    // FCR P0 fix: answer-candidate token ids [K] used by DFR F_theta(q,f,a_i).
+    std::vector<int32_t> dfr_cand_host;
+    void* d_cand_ids = nullptr;
     size_t sample_hist_cap = 1024;
 
     void init(Backend* b, SXPLModel& m) {
@@ -564,6 +567,7 @@ public:
         state_arena->init(64ULL << 20, b->type() == DeviceType::CPU, b->hip_device_id(), b);
         d_ids_cur = b->malloc_raw((size_t)S * 4);
         d_oracle_ids = b->malloc_raw((size_t)S * 4);
+        d_cand_ids = b->malloc_raw((size_t)64 * 4);
         logits_out_elems = (size_t)S * V;
         d_logits_out = b->malloc_raw(logits_out_elems * 2);
         if (b->type() == DeviceType::HIP) {
@@ -578,6 +582,7 @@ public:
     void release(Backend* b) {
         if (d_ids_cur) { b->free_raw(d_ids_cur); d_ids_cur = nullptr; }
         if (d_oracle_ids) { b->free_raw(d_oracle_ids); d_oracle_ids = nullptr; }
+        if (d_cand_ids) { b->free_raw(d_cand_ids); d_cand_ids = nullptr; }
         if (d_logits_out) { b->free_raw(d_logits_out); d_logits_out = nullptr; }
         if (d_sample_f32) { b->free_raw(d_sample_f32); d_sample_f32 = nullptr; }
         if (d_sample_hist) { b->free_raw(d_sample_hist); d_sample_hist = nullptr; }
@@ -688,8 +693,14 @@ public:
             b->copy_h2d(d_oracle_ids, oids.data(), (size_t)S * 4);
             oracle_t = Tensor(d_oracle_ids, DType::I32, {1, S}, false);
         }
+        Tensor cand_t;
+        if (!dfr_cand_host.empty() && d_cand_ids) {
+            int Kc = (int)std::min<size_t>(64, dfr_cand_host.size());
+            b->copy_h2d(d_cand_ids, dfr_cand_host.data(), (size_t)Kc * 4);
+            cand_t = Tensor(d_cand_ids, DType::I32, {1, Kc}, false);
+        }
         m.infer_chunk(ids_t, H_s, pos_s, z_s, act_s, F_s, lg_t, *scratch_arena, false,
-                      Tensor(), nullptr, nullptr, sc + 1, oracle_t);
+                      Tensor(), nullptr, nullptr, sc + 1, oracle_t, cand_t);
         return d_logits_out;
     }
 
