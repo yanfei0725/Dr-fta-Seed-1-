@@ -1,0 +1,45 @@
+{
+  "orig": {
+    "rc": 0,
+    "line": "[r8] step0 n=16 flip=0 (0.000) okA=12 okB=4 both_prior=0 | bind_press=0/4 bind_temp=0/4 entity=0/4 number=0/4",
+    "env": {
+      "SXPL_CARM_READ_ROUTER": "0",
+      "SXPL_CARM_MEM": "0"
+    }
+  },
+  "A_router": {
+    "rc": 0,
+    "line": "[r8] step0 n=16 flip=0 (0.000) okA=12 okB=4 both_prior=0 | bind_press=0/4 bind_temp=0/4 entity=0/4 number=0/4",
+    "env": {
+      "SXPL_CARM_READ_ROUTER": "1",
+      "SXPL_CARM_MEM": "0"
+    }
+  },
+  "B_mem": {
+    "rc": 0,
+    "line": "[r8] step0 n=16 flip=0 (0.000) okA=12 okB=4 both_prior=0 | bind_press=0/4 bind_temp=0/4 entity=0/4 number=0/4",
+    "env": {
+      "SXPL_CARM_READ_ROUTER": "0",
+      "SXPL_CARM_MEM": "1"
+    }
+  },
+  "C_both": {
+    "rc": 0,
+    "line": "[r8] step0 n=16 flip=0 (0.000) okA=12 okB=4 both_prior=0 | bind_press=0/4 bind_temp=0/4 entity=0/4 number=0/4",
+    "env": {
+      "SXPL_CARM_READ_ROUTER": "1",
+      "SXPL_CARM_MEM": "1"
+    }
+  },
+  "D_rel": {
+    "rc": 0,
+    "line": "[r8] step0 n=16 flip=0 (0.000) okA=12 okB=4 both_prior=0 | bind_press=0/4 bind_temp=0/4 entity=0/4 number=0/4",
+    "env": {
+      "SXPL_CARM_READ_ROUTER": "1",
+      "SXPL_CARM_MEM": "1",
+      "SXPL_UGD": "1",
+      "SXPL_UGD_GEOM_DIST": "1",
+      "SXPL_CARM_SURPRISE": "1"
+    }
+  }
+}

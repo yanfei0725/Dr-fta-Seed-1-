@@ -204,6 +204,22 @@ int main(int argc, char** argv) {
             }
             break;
         }
+        if (st == 3 && std::getenv("SXPL_GRAD_AUDIT")) {
+            static const char* watch[] = {"ugd_tau", "w_ugd_metric", "w_ugd_lowrank",
+                "w_carm_gate", "w_carm_fuse_gate", "w_ugd_phi", "w_ugd_phi_geom",
+                "w_ugd_phi_bind", "w_ugd_phi_rel", "w_ugd_phi_compat",
+                "w_carm_slot_bias", "w_carm_surp", "b_carm_surp", "w_carm_head"};
+            for (auto* p : sx.pool.params()) {
+                bool hit = false;
+                for (auto w : watch) if (p->name == w) { hit = true; break; }
+                if (!hit) continue;
+                auto g = b->to_host_vec<float>(Tensor(p->dw_f32, DType::F32, {(int64_t)p->numel}, false));
+                double s = 0; for (float v : g) s += (double)v * v;
+                printf("[grad-audit] %-22s |dw|2=%.6e nonzero=%d\n", p->name.c_str(), std::sqrt(s),
+                       (int)(std::sqrt(s) > 1e-12f));
+            }
+            fflush(stdout);
+        }
         opt.step();
         sx.pool.refresh_bf16_shadows(b);
         if (st % log_every == 0 || st == 1) {

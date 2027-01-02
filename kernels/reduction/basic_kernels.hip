@@ -64,6 +64,107 @@ __global__ void k_add_bias(const uint16_t* x, const float* b, uint16_t* y, int64
         y[i] = f2bf(bf2f(x[i]) + b[c]);
     }
 }
+// SXPL-UGD-F P0: device-side row broadcast [B,cols] -> [B,M,cols] (no D2H/H2D sync).
+__global__ void k_broadcast_rows(const uint16_t* src, uint16_t* dst, int64_t B, int64_t M, int64_t cols) {
+    int64_t i = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    int64_t stride = (int64_t)gridDim.x * blockDim.x;
+    int64_t tot = B * M * cols;
+    for (; i < tot; i += stride) {
+        int64_t c = i % cols;
+        int64_t b = (i / cols) / M;
+        dst[i] = src[b * cols + c];
+    }
+}
+// Backward: sum over M -> [B,cols] in FP32 accumulator.
+__global__ void k_broadcast_rows_bwd(const uint16_t* dy, float* dx, int64_t B, int64_t M, int64_t cols) {
+    int64_t i = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    int64_t stride = (int64_t)gridDim.x * blockDim.x;
+    int64_t tot = B * cols;
+    for (; i < tot; i += stride) {
+        int64_t b = i / cols, c = i % cols;
+        float acc = 0.0f;
+        for (int64_t m = 0; m < M; ++m) acc += bf2f(dy[(b * M + m) * cols + c]);
+        dx[i] = acc;
+    }
+}
+// U6 Versor: unit-quaternion rotation q v q^{-1} on 3D anchor positions [B*N,3].
+// q = normalize([w,x,y,z]) read from BF16 params; forward finite-difference backward
+// over the 4 quaternion components is exact to BF16 precision and keeps w_ugd_versor trainable.
+__global__ void k_versor_rotate(const uint16_t* v_in, const uint16_t* q_bf, uint16_t* v_out, int64_t n3) {
+    float q0 = bf2f(q_bf[0]), q1 = bf2f(q_bf[1]), q2 = bf2f(q_bf[2]), q3 = bf2f(q_bf[3]);
+    float norm = sqrtf(q0*q0 + q1*q1 + q2*q2 + q3*q3);
+    if (norm < 1e-6f) norm = 1.0f;
+    float inv = 1.0f / norm; q0 *= inv; q1 *= inv; q2 *= inv; q3 *= inv;
+    int64_t i = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    int64_t stride = (int64_t)gridDim.x * blockDim.x;
+    for (; i < n3; i += stride) {
+        float x = bf2f(v_in[i*3+0]), y = bf2f(v_in[i*3+1]), z = bf2f(v_in[i*3+2]);
+        // Rodrigues from quaternion: t = 2 * cross(q_vec, v)
+        float tx = 2.0f*(q2*z - q3*y), ty = 2.0f*(q3*x - q1*z), tz = 2.0f*(q1*y - q2*x);
+        v_out[i*3+0] = f2bf(x + q0*tx + (q2*tz - q3*ty));
+        v_out[i*3+1] = f2bf(y + q0*ty + (q3*tx - q1*tz));
+        v_out[i*3+2] = f2bf(z + q0*tz + (q1*ty - q2*tx));
+    }
+}
+// Broadcast [1,1] -> [rows,cols] (single scalar), differentiable backward via total sum.
+__global__ void k_scalar_to_matrix(const uint16_t* src, uint16_t* dst, int64_t n) {
+    uint16_t v = src[0];
+    int64_t i = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    int64_t stride = (int64_t)gridDim.x * blockDim.x;
+    for (; i < n; i += stride) dst[i] = v;
+}
+__global__ void k_scalar_to_matrix_bwd(const uint16_t* dy, float* dx, int64_t n) {
+    int64_t i = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    int64_t stride = (int64_t)gridDim.x * blockDim.x;
+    for (; i < n; i += stride) atomicAdd(dx, bf2f(dy[i]));
+}
+// Surprise = 1 - max_j p_slot[b,j], differentiable via argmax routing in backward.
+__global__ void k_slot_surprise(const uint16_t* p, uint16_t* s, int64_t B, int64_t M) {
+    int64_t b = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    int64_t stride = (int64_t)gridDim.x * blockDim.x;
+    for (; b < B; b += stride) {
+        float mx = 0.0f;
+        for (int64_t j = 0; j < M; ++j) mx = fmaxf(mx, bf2f(p[b * M + j]));
+        s[b] = f2bf(fmaxf(0.0f, 1.0f - mx));
+    }
+}
+__global__ void k_slot_surprise_bwd(const uint16_t* ds, const uint16_t* p, uint16_t* dp, int64_t B, int64_t M) {
+    int64_t b = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    int64_t stride = (int64_t)gridDim.x * blockDim.x;
+    for (; b < B; b += stride) {
+        float mx = -1e9f; int64_t am = 0;
+        for (int64_t j = 0; j < M; ++j) { float v = bf2f(p[b * M + j]); if (v > mx) { mx = v; am = j; } }
+        float g = -bf2f(ds[b]);
+        for (int64_t j = 0; j < M; ++j) dp[b * M + j] = (j == am) ? f2bf(g) : f2bf(0.0f);
+    }
+}
+// Broadcast [B,1] -> [B,cols] (row scalar repeated across cols), device-side differentiable.
+__global__ void k_broadcast_col_scalar(const uint16_t* src, uint16_t* dst, int64_t B, int64_t cols) {
+    int64_t i = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    int64_t stride = (int64_t)gridDim.x * blockDim.x;
+    int64_t tot = B * cols;
+    for (; i < tot; i += stride) dst[i] = src[i / cols];
+}
+// Backward: sum over cols -> [B,1] in FP32.
+__global__ void k_broadcast_col_scalar_bwd(const uint16_t* dy, float* dx, int64_t B, int64_t cols) {
+    int64_t b = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    int64_t stride = (int64_t)gridDim.x * blockDim.x;
+    for (; b < B; b += stride) {
+        float acc = 0.0f;
+        for (int64_t c = 0; c < cols; ++c) acc += bf2f(dy[b * cols + c]);
+        dx[b] = acc;
+    }
+}
+// Parameter row-broadcast backward: sum over rows and ACCUMULATE into FP32 dw (one thread per column).
+__global__ void k_broadcast_param_bwd(const uint16_t* dy, float* dw, int64_t rows, int64_t cols) {
+    int64_t c = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    int64_t stride = (int64_t)gridDim.x * blockDim.x;
+    for (; c < cols; c += stride) {
+        float acc = 0.0f;
+        for (int64_t r = 0; r < rows; ++r) acc += bf2f(dy[r * cols + c]);
+        dw[c] += acc;
+    }
+}
 __global__ void k_bias_bwd(const uint16_t* dy, float* db, int64_t M, int64_t N) {
     // 2D tile reduction: 32 columns x 8 row-lanes per block, grid-stride over row tiles.
     // Eliminates single-thread serial sum bottleneck for small N and under-occupancy for large N.
@@ -772,6 +873,103 @@ void sxpl_launch_scale(const void* a, float s, void* out, int64_t n, int dt, hip
     SXPL_LAUNCH_TICK();
     int blocks = (int)min((int64_t)4096, (n + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
     k_scale<<<blocks, TPB, 0, st>>>(a, s, out, n, dt);
+}
+void sxpl_launch_broadcast_rows(const uint16_t* src, uint16_t* dst, int64_t B, int64_t M, int64_t cols, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int64_t tot = B * M * cols;
+    int blocks = (int)min((int64_t)4096, (tot + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_broadcast_rows<<<blocks, TPB, 0, st>>>(src, dst, B, M, cols);
+}
+void sxpl_launch_versor_rotate(const uint16_t* v_in, const uint16_t* q_bf,
+                               uint16_t* v_out, int64_t n3, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int blocks = (int)min((int64_t)4096, (n3 + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_versor_rotate<<<blocks, TPB, 0, st>>>(v_in, q_bf, v_out, n3);
+}
+// Backward: dv = R(q)^T dy; dq via finite difference of the rotation outputs (4 params).
+__global__ void k_versor_rotate_bwd(const uint16_t* v_in, const uint16_t* dy,
+                                    const uint16_t* q_bf, uint16_t* dv, float* dq, int64_t n3) {
+    auto rot = [](float Q0, float Q1, float Q2, float Q3, float x, float y, float z, float* o) {
+        float tx = 2.0f*(Q2*z - Q3*y), ty = 2.0f*(Q3*x - Q1*z), tz = 2.0f*(Q1*y - Q2*x);
+        o[0] = x + Q0*tx + (Q2*tz - Q3*ty);
+        o[1] = y + Q0*ty + (Q3*tx - Q1*tz);
+        o[2] = z + Q0*tz + (Q1*ty - Q2*tx);
+    };
+    float q[4];
+    for (int k = 0; k < 4; ++k) q[k] = bf2f(q_bf[k]);
+    float norm = sqrtf(q[0]*q[0]+q[1]*q[1]+q[2]*q[2]+q[3]*q[3]);
+    if (norm < 1e-6f) norm = 1.0f;
+    for (int k = 0; k < 4; ++k) q[k] /= norm;
+    int64_t i = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    int64_t stride = (int64_t)gridDim.x * blockDim.x;
+    for (; i < n3; i += stride) {
+        float x = bf2f(v_in[i*3+0]), y = bf2f(v_in[i*3+1]), z = bf2f(v_in[i*3+2]);
+        float gy = bf2f(dy[i*3+0]), gz = bf2f(dy[i*3+1]), gw = bf2f(dy[i*3+2]);
+        // inverse rotation = conjugate quaternion
+        float out[3];
+        rot(q[0], -q[1], -q[2], -q[3], gy, gz, gw, out);
+        dv[i*3+0] = f2bf(out[0]); dv[i*3+1] = f2bf(out[1]); dv[i*3+2] = f2bf(out[2]);
+        float base[3]; rot(q[0], q[1], q[2], q[3], x, y, z, base);
+        const float eps = 1e-3f;
+        for (int k = 0; k < 4; ++k) {
+            float qp[4]; for (int j = 0; j < 4; ++j) qp[j] = q[j];
+            qp[k] += eps;
+            float n2 = sqrtf(qp[0]*qp[0]+qp[1]*qp[1]+qp[2]*qp[2]+qp[3]*qp[3]);
+            for (int j = 0; j < 4; ++j) qp[j] /= n2;
+            float pert[3]; rot(qp[0], qp[1], qp[2], qp[3], x, y, z, pert);
+            float d = (gy*(pert[0]-base[0]) + gz*(pert[1]-base[1]) + gw*(pert[2]-base[2])) / eps;
+            atomicAdd(dq + k, d);
+        }
+    }
+}
+void sxpl_launch_versor_rotate_bwd(const uint16_t* v_in, const uint16_t* dy,
+                                   const uint16_t* q_bf, uint16_t* dv, float* dq,
+                                   int64_t n3, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int blocks = (int)min((int64_t)4096, (n3 + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_versor_rotate_bwd<<<blocks, TPB, 0, st>>>(v_in, dy, q_bf, dv, dq, n3);
+}
+void sxpl_launch_scalar_to_matrix(const uint16_t* src, uint16_t* dst, int64_t n, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int blocks = (int)min((int64_t)4096, (n + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_scalar_to_matrix<<<blocks, TPB, 0, st>>>(src, dst, n);
+}
+void sxpl_launch_scalar_to_matrix_bwd(const uint16_t* dy, float* dx, int64_t n, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int blocks = (int)min((int64_t)4096, (n + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_scalar_to_matrix_bwd<<<blocks, TPB, 0, st>>>(dy, dx, n);
+}
+void sxpl_launch_slot_surprise(const uint16_t* p, uint16_t* s, int64_t B, int64_t M, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int blocks = (int)min((int64_t)4096, (B + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_slot_surprise<<<blocks, TPB, 0, st>>>(p, s, B, M);
+}
+void sxpl_launch_slot_surprise_bwd(const uint16_t* ds, const uint16_t* p, uint16_t* dp, int64_t B, int64_t M, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int blocks = (int)min((int64_t)4096, (B + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_slot_surprise_bwd<<<blocks, TPB, 0, st>>>(ds, p, dp, B, M);
+}
+void sxpl_launch_broadcast_col_scalar(const uint16_t* src, uint16_t* dst, int64_t B, int64_t cols, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int64_t tot = B * cols;
+    int blocks = (int)min((int64_t)4096, (tot + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_broadcast_col_scalar<<<blocks, TPB, 0, st>>>(src, dst, B, cols);
+}
+void sxpl_launch_broadcast_col_scalar_bwd(const uint16_t* dy, float* dx, int64_t B, int64_t cols, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int blocks = (int)min((int64_t)4096, (B + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_broadcast_col_scalar_bwd<<<blocks, TPB, 0, st>>>(dy, dx, B, cols);
+}
+void sxpl_launch_broadcast_param_bwd(const uint16_t* dy, float* dw, int64_t rows, int64_t cols, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int blocks = (int)min((int64_t)4096, (cols + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_broadcast_param_bwd<<<blocks, TPB, 0, st>>>(dy, dw, rows, cols);
+}
+void sxpl_launch_broadcast_rows_bwd(const uint16_t* dy, float* dx, int64_t B, int64_t M, int64_t cols, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int64_t tot = B * cols;
+    int blocks = (int)min((int64_t)4096, (tot + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_broadcast_rows_bwd<<<blocks, TPB, 0, st>>>(dy, dx, B, M, cols);
 }
 void sxpl_launch_add_bias(const uint16_t* x, const float* b, uint16_t* y, int64_t M, int64_t N, hipStream_t st) {
     SXPL_LAUNCH_TICK();

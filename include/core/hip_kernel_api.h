@@ -23,6 +23,18 @@ void sxpl_launch_sub(const void* a, const void* b, void* out, int64_t n, int dt,
 void sxpl_launch_mul(const void* a, const void* b, void* out, int64_t n, int dt, hipStream_t st);
 void sxpl_launch_scale(const void* a, float s, void* out, int64_t n, int dt, hipStream_t st);
 void sxpl_launch_add_bias(const uint16_t* x, const float* b, uint16_t* y, int64_t M, int64_t N, hipStream_t st);
+void sxpl_launch_broadcast_rows(const uint16_t* src, uint16_t* dst, int64_t B, int64_t M, int64_t cols, hipStream_t st);
+void sxpl_launch_broadcast_rows_bwd(const uint16_t* dy, float* dx, int64_t B, int64_t M, int64_t cols, hipStream_t st);
+void sxpl_launch_broadcast_param_bwd(const uint16_t* dy, float* dw, int64_t rows, int64_t cols, hipStream_t st);
+void sxpl_launch_broadcast_col_scalar(const uint16_t* src, uint16_t* dst, int64_t B, int64_t cols, hipStream_t st);
+void sxpl_launch_broadcast_col_scalar_bwd(const uint16_t* dy, float* dx, int64_t B, int64_t cols, hipStream_t st);
+void sxpl_launch_slot_surprise(const uint16_t* p, uint16_t* s, int64_t B, int64_t M, hipStream_t st);
+void sxpl_launch_slot_surprise_bwd(const uint16_t* ds, const uint16_t* p, uint16_t* dp, int64_t B, int64_t M, hipStream_t st);
+void sxpl_launch_scalar_to_matrix(const uint16_t* src, uint16_t* dst, int64_t n, hipStream_t st);
+void sxpl_launch_scalar_to_matrix_bwd(const uint16_t* dy, float* dx, int64_t n, hipStream_t st);
+void sxpl_launch_versor_rotate(const uint16_t* v_in, const uint16_t* q_bf, uint16_t* v_out, int64_t n3, hipStream_t st);
+void sxpl_launch_versor_rotate_bwd(const uint16_t* v_in, const uint16_t* dy, const uint16_t* q_bf,
+                                   uint16_t* dv, float* dq, int64_t n3, hipStream_t st);
 void sxpl_launch_bias_bwd(const uint16_t* dy, float* db, int64_t M, int64_t N, hipStream_t st);
 void sxpl_launch_add_bf16_to_f32(const uint16_t* src, float* dst, int64_t n, hipStream_t st);
 void sxpl_launch_sum_cols(const uint16_t* x, uint16_t* out, int64_t M, int64_t N, hipStream_t st);

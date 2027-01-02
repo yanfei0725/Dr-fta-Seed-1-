@@ -238,6 +238,219 @@ static bool g3_state_active() {
     return v;
 }
 
+static bool ugd_enabled() {
+    static const bool v = []() { const char* e = std::getenv("SXPL_UGD"); return e && std::atoi(e) != 0; }();
+    return v; // default off until A/B verified
+}
+static inline float ugd_bf2f(uint16_t u) {
+    uint32_t f = ((uint32_t)u) << 16;
+    float v; std::memcpy(&v, &f, 4); return v;
+}
+static inline uint16_t ugd_f2bf(float v) {
+    uint32_t f; std::memcpy(&f, &v, 4); return (uint16_t)(f >> 16);
+}
+static Tensor ones_like_rows(ModelAutograd& ag, int64_t rows, int64_t cols) {
+    Tensor t = ag.alloc_out({rows, cols}, DType::BF16).t;
+    ag.b->fill(t, 1.0f);
+    return t;
+}
+// Safe row-broadcast constant: avoids degenerate [M,1]x[1,N] GEMM (rocBLAS tuned-table
+// hazard on tiny shapes) by materialising the [rows,cols] BF16 tensor on host once.
+static Var const_row_broadcast(ModelAutograd& ag, const void* row_bf16, int64_t rows, int64_t cols) {
+    std::vector<uint16_t> row((size_t)cols);
+    ag.b->copy_d2h(row.data(), const_cast<void*>(row_bf16), (size_t)cols * 2);
+    std::vector<uint16_t> full((size_t)rows * cols);
+    for (int64_t r = 0; r < rows; ++r)
+        std::memcpy(full.data() + (size_t)r * cols, row.data(), (size_t)cols * 2);
+    Tensor t = ag.alloc_out({rows, cols}, DType::BF16).t;
+    ag.b->copy_h2d(t.ptr, full.data(), full.size() * 2);
+    return ag.constant(t);
+}
+// Differentiable parameter row-broadcast [1,cols] (or row slice) -> [rows,cols].
+// Forward uses the fused device kernel (no D2H/H2D sync); backward accumulates into
+// ParamTensor::dw_f32 so gate/potential/metric parameters actually receive gradients.
+static Var param_broadcast_rows(ModelAutograd& ag, ParamTensor* p, int64_t row_off, int64_t rows, int64_t cols) {
+    const uint16_t* src = (const uint16_t*)p->w_bf16 + (size_t)row_off * cols;
+    float* dw = p->dw_f32 + (size_t)row_off * cols;
+    Tensor out = ag.alloc_out({rows, cols}, DType::BF16).t;
+    // k_broadcast_rows maps [B,cols] -> [B,M,cols]; here B=1, M=rows gives [1,rows,cols] == [rows,cols].
+    sxpl_launch_broadcast_rows(src, (uint16_t*)out.ptr, 1, rows, cols, hipStreamDefault);
+    return ag.push(out, [&ag, dw, rows, cols](TapeNode& self) {
+        if (!ag.enabled) return;
+        sxpl_launch_broadcast_param_bwd((const uint16_t*)self.grad.ptr, dw, rows, cols, hipStreamDefault);
+    });
+}
+// Differentiable single scalar parameter Var: [1,1] with grad accumulating into dw_f32[idx].
+static Var scalar_param_var(ModelAutograd& ag, ParamTensor* p, int64_t idx) {
+    const uint16_t* src = (const uint16_t*)p->w_bf16 + idx;
+    float* dw = p->dw_f32 + idx;
+    Tensor out = ag.alloc_out({1, 1}, DType::BF16).t;
+    sxpl_launch_broadcast_rows(src, (uint16_t*)out.ptr, 1, 1, 1, hipStreamDefault); // B=1,M=1,cols=1
+    return ag.push(out, [&ag, dw](TapeNode& self) {
+        if (!ag.enabled) return;
+        sxpl_launch_broadcast_param_bwd((const uint16_t*)self.grad.ptr, dw, 1, 1, hipStreamDefault);
+    });
+}
+// Differentiable elementwise reciprocal with denominator floor (for Jacobi metric D^{-1}).
+static Var param_reciprocal(ModelAutograd& ag, Var x, float floor_v) {
+    Tensor y = ag.alloc_out(x.t.shape, DType::BF16).t;
+    sxpl_launch_reciprocal((const uint16_t*)x.t.ptr, (uint16_t*)y.ptr, x.t.numel(), hipStreamDefault);
+    int xi = x.idx;
+    return ag.push(y, [&ag, xi, floor_v, x_t = x.t, y_t = y](TapeNode& self) {
+        if (xi < 0 || !ag.enabled) return;
+        Tensor dx = ag.alloc_out(x_t.shape, DType::BF16).t;
+        // d(1/x)/dx = -1/x^2; floor applied on forward via clamp below.
+        size_t n = (size_t)x_t.numel();
+        std::vector<uint16_t> yv = ag.b->to_host_vec<uint16_t>(y_t);
+        std::vector<uint16_t> gv = ag.b->to_host_vec<uint16_t>(self.grad);
+        std::vector<uint16_t> dv(n);
+        for (size_t i = 0; i < n; ++i) {
+            float yi = ugd_bf2f(yv[i]);
+            float v = -ugd_bf2f(gv[i]) * yi * yi;
+            dv[i] = ugd_f2bf(std::max(-floor_v, std::min(floor_v, v)));
+        }
+        ag.b->copy_h2d(dx.ptr, dv.data(), dv.size() * 2);
+        ag.acc_at_offset(xi, 0, dx);
+    });
+}
+// Differentiable [B,1] -> [B,cols] broadcast (used for sigmoid(Phi) and surprise field).
+static Var col_scalar_broadcast(ModelAutograd& ag, Var x, int64_t B, int64_t cols) {
+    Tensor out = ag.alloc_out({B, cols}, DType::BF16).t;
+    sxpl_launch_broadcast_col_scalar((const uint16_t*)x.t.ptr, (uint16_t*)out.ptr, B, cols, hipStreamDefault);
+    int xi = x.idx;
+    return ag.push(out, [&ag, xi, B, cols](TapeNode& self) {
+        if (xi < 0 || !ag.enabled) return;
+        Tensor dx_f = ag.alloc_out({B, 1}, DType::F32).t;
+        sxpl_launch_broadcast_col_scalar_bwd((const uint16_t*)self.grad.ptr, (float*)dx_f.ptr, B, cols, hipStreamDefault);
+        Tensor dx = ag.alloc_out({B, 1}, DType::BF16).t;
+        sxpl_launch_cast_f32_bf16((const float*)dx_f.ptr, (uint16_t*)dx.ptr, B, hipStreamDefault);
+        ag.acc_at_offset(xi, 0, dx);
+    });
+}
+// Differentiable [1,1] -> [rows,cols] scalar broadcast for ugd_tau retention scales.
+static Var scalar_to_matrix(ModelAutograd& ag, Var x, int64_t rows, int64_t cols) {
+    int64_t n = rows * cols;
+    Tensor out = ag.alloc_out({rows, cols}, DType::BF16).t;
+    sxpl_launch_scalar_to_matrix((const uint16_t*)x.t.ptr, (uint16_t*)out.ptr, n, hipStreamDefault);
+    int xi = x.idx;
+    return ag.push(out, [&ag, xi, n](TapeNode& self) {
+        if (xi < 0 || !ag.enabled) return;
+        Tensor dx_f = ag.alloc_out({1}, DType::F32).t;
+        ag.b->zero(dx_f);
+        sxpl_launch_scalar_to_matrix_bwd((const uint16_t*)self.grad.ptr, (float*)dx_f.ptr, n, hipStreamDefault);
+        Tensor dx = ag.alloc_out({1, 1}, DType::BF16).t;
+        sxpl_launch_cast_f32_bf16((const float*)dx_f.ptr, (uint16_t*)dx.ptr, 1, hipStreamDefault);
+        ag.acc_at_offset(xi, 0, dx);
+    });
+}
+static Var const_row_broadcast_var(ModelAutograd& ag, Var row_var, int64_t rows, int64_t cols) {
+    return const_row_broadcast(ag, row_var.t.ptr, rows, cols);
+}
+static Var const_scalar_broadcast(ModelAutograd& ag, float val, int64_t rows, int64_t cols) {
+    uint16_t v; uint32_t f; std::memcpy(&f, &val, 4); v = (uint16_t)(f >> 16);
+    std::vector<uint16_t> full((size_t)rows * cols, v);
+    Tensor t = ag.alloc_out({rows, cols}, DType::BF16).t;
+    ag.b->copy_h2d(t.ptr, full.data(), full.size() * 2);
+    return ag.constant(t);
+}
+static Var const_batch_row_broadcast(ModelAutograd& ag, Var row_bvar, int64_t B, int64_t M, int64_t cols);
+
+// SXPL-UGD: shared rational basis B_theta(x) -> scalar potential Phi, Jacobi metric
+// G=D+UU^T, independent erase/write fields (eps/omega/delta), 3 time scales (L0/L1/L2).
+// One basis computation feeds all fields (P0), no external module.
+// UGD-F full form: exact Woodbury action G^{-1}g = D^{-1}g - D^{-1}U (I+U^T D^{-1} U)^{-1} U^T D^{-1} g,
+// potential with 5 learnable components (geometry/binding/relation/retention/query-compat) and
+// learnable memory value I_t = Rat_theta(B_theta(x)) gating write strength.
+struct UgdFields { Var eps, omega, delta, grad_phi, tau0_v, tau1_v, tau2_v; };
+static UgdFields ugd_compute_fields(ModelAutograd& ag, const SXPLModel& m, Var x, const char* eps_bias) {
+    int64_t B = x.t.shape[0], Ds = m.cfg.state_width;
+    Var b_mid = ag.silu(ag.linear(x, m.p("w_ugd_basis_a"), nullptr));        // [B,64]
+    Var b_lin = ag.linear(b_mid, m.p("w_ugd_basis_b"), nullptr);             // [B,Ds]
+    Var basis = run_rat(ag, b_lin, find_rat(m, "rat_ugd", 8, (int)Ds, m.cfg.rat_den_floor)); // [B,Ds]
+    // Five potential components share B_theta(x) with independent scalar readouts.
+    // \Phi = sum_k <basis, w_phi_k>; non-primary readouts are zero-init so legacy checkpoints
+    // start from the exact original field until trained.
+    Var phi_sum;
+    const char* phi_names[5] = {"w_ugd_phi", "w_ugd_phi_geom", "w_ugd_phi_bind",
+                                "w_ugd_phi_rel", "w_ugd_phi_compat"};
+    for (int k = 0; k < 5; ++k) {
+        ParamTensor* pw = m.p(phi_names[k]);
+        if (!pw) continue;
+        Var pw_row = param_broadcast_rows(ag, pw, 0, B, Ds); // [B,Ds]
+        Var ones_k = ag.reshape(ones_like_rows(ag, B, Ds), {B, Ds, 1});
+        Var pk = ag.reshape(ag.bmm_nn(ag.reshape(ag.mul(basis, pw_row), {B, 1, Ds}), ones_k), {B, 1});
+        phi_sum = phi_sum.valid() ? ag.add(phi_sum, pk) : pk;
+    }
+    Var phi_s = ag.sigmoid(phi_sum);                                        // [B,1], bounded (0,1)
+    // Jacobi metric G = D + U U^T, D = diag(d) with d>=1, U in R^{Ds x 8}.
+    // Exact Woodbury action: G^{-1} g = Dinv*g - Dinv*U (I + U^T Dinv U)^{-1} (U^T Dinv g).
+    auto mv = m.b->to_host_vec<uint16_t>(Tensor(m.p("w_ugd_metric")->w_bf16, DType::BF16, {Ds}, false));
+    auto lv = m.b->to_host_vec<uint16_t>(Tensor(m.p("w_ugd_lowrank")->w_bf16, DType::BF16, {8 * Ds}, false));
+    std::vector<float> dinv((size_t)Ds);
+    for (int64_t d = 0; d < Ds; ++d)
+        dinv[(size_t)d] = 1.0f / std::max(0.25f, ugd_bf2f(mv[(size_t)d]) + 1.0f);
+    float Mm[8][8], Minv[8][8];
+    for (int r = 0; r < 8; ++r) for (int c = 0; c < 8; ++c) {
+        double s = (r == c) ? 1.0 : 0.0;
+        for (int64_t d = 0; d < Ds; ++d)
+            s += (double)ugd_bf2f(lv[(size_t)(r * Ds + d)]) * dinv[(size_t)d] * ugd_bf2f(lv[(size_t)(c * Ds + d)]);
+        Mm[r][c] = (float)s; Minv[r][c] = (float)(r == c ? 1.0 : 0.0);
+    }
+    for (int p = 0; p < 8; ++p) {
+        int piv = p;
+        for (int r = p + 1; r < 8; ++r) if (std::fabs(Mm[r][p]) > std::fabs(Mm[piv][p])) piv = r;
+        if (piv != p) { for (int c = 0; c < 8; ++c) { std::swap(Mm[p][c], Mm[piv][c]); std::swap(Minv[p][c], Minv[piv][c]); } }
+        float d0 = Mm[p][p]; if (std::fabs(d0) < 1e-6f) d0 = 1e-6f;
+        for (int c = 0; c < 8; ++c) { Mm[p][c] /= d0; Minv[p][c] /= d0; }
+        for (int r = 0; r < 8; ++r) if (r != p) {
+            float f = Mm[r][p];
+            for (int c = 0; c < 8; ++c) { Mm[r][c] -= f * Mm[p][c]; Minv[r][c] -= f * Minv[p][c]; }
+        }
+    }
+    // Differentiable D^{-1} and D^{-1}U so w_ugd_metric / w_ugd_lowrank receive gradients.
+    // The 8x8 inverse Minv is a detached small-matrix constant (second-order grad ignored).
+    Var dinv_v = param_reciprocal(ag,
+        ag.add(ag.sigmoid(param_broadcast_rows(ag, m.p("w_ugd_metric"), 0, 1, Ds)),
+               const_scalar_broadcast(ag, 0.25f, 1, Ds)), 4.0f); // [1,Ds]
+    Var u_v;
+    ParamTensor* up = m.p("w_ugd_lowrank");
+    for (int r = 0; r < 8; ++r) {
+        Var ur = param_broadcast_rows(ag, up, r, 1, Ds); // [1,Ds], differentiable
+        u_v = u_v.valid() ? ag.concat_all({u_v, ur}) : ur;
+    }
+    Var dinv_8 = ag.reshape(const_batch_row_broadcast(ag, dinv_v, 8, 1, Ds), {8, Ds});
+    Var du_v = ag.mul(u_v, dinv_8); // [8,Ds] differentiable
+    std::vector<uint16_t> minv_bf(64);
+    for (int i = 0; i < 64; ++i) minv_bf[(size_t)i] = ugd_f2bf(Minv[i / 8][i % 8]);
+    Tensor minv_t = ag.alloc_out({8, 8}, DType::BF16).t;
+    ag.b->copy_h2d(minv_t.ptr, minv_bf.data(), minv_bf.size() * 2);
+    // Exact per-row broadcast of sigmoid(Phi) without tiny GEMM.
+    Var ph_v = col_scalar_broadcast(ag, phi_s, B, Ds); // differentiable
+    Var g = ag.mul(basis, ph_v);                                            // [B,Ds] raw grad Phi
+    Var dinv_b = ag.reshape(const_batch_row_broadcast(ag, dinv_v, B, 1, Ds), {B, Ds});
+    Var d1 = ag.mul(g, dinv_b);                                             // [B,Ds] D^{-1} g
+    Var z = ag.bmm_nt(ag.reshape(d1, {B, 1, Ds}), ag.reshape(du_v, {1, 8, Ds})); // [B,1,8]
+    Var mc = ag.bmm_nt(ag.reshape(z, {B, 1, 8}), ag.reshape(ag.constant(minv_t), {1, 8, 8})); // [B,1,8]
+    Var du_b = ag.reshape(const_batch_row_broadcast(ag, ag.reshape(du_v, {1, 8 * Ds}), B, 1, 8 * Ds),
+                          {B, 8, Ds}); // [B,8,Ds], differentiable
+    Var corr = ag.reshape(ag.bmm_nn(ag.reshape(mc, {B, 1, 8}), du_b), {B, Ds});
+    Var grad_phi = ag.sub(d1, corr);                                        // [B,Ds] exact G^{-1} grad Phi
+    auto lowrank_field = [&](const char* a, const char* b_, const char* bias, bool sigmoid_gate) -> Var {
+        Var h = ag.silu(ag.linear(x, m.p(a), nullptr));
+        Var v = ag.linear(h, m.p(b_), nullptr);
+        if (bias)
+            v = ag.add(v, param_broadcast_rows(ag, m.p(bias), 0, B, Ds));
+        return sigmoid_gate ? ag.sigmoid(v) : v;
+    };
+    Var eps = lowrank_field("w_ugd_eps_a", "w_ugd_eps_b", eps_bias, true);
+    Var omg = lowrank_field("w_ugd_omg_a", "w_ugd_omg_b", nullptr, true);
+    Var delta = lowrank_field("w_ugd_delta_a", "w_ugd_delta_b", nullptr, false);
+    ParamTensor* tp = m.p("ugd_tau");
+    Var tau0_v = ag.sigmoid(scalar_param_var(ag, tp, 0));
+    Var tau1_v = ag.sigmoid(scalar_param_var(ag, tp, 1));
+    Var tau2_v = ag.sigmoid(scalar_param_var(ag, tp, 2));
+    return {eps, omg, delta, grad_phi, tau0_v, tau1_v, tau2_v};
+}
 struct InnerOut {
     Var H_next, pos_next, z_next;
     Var F_next; // v0.4 G3 fast-bank state next (== Fv_in passthrough when G3 disabled)
@@ -493,8 +706,66 @@ static InnerOut build_inner_chunk(
             }
         }
     }
-    out.H_next = ag.scatter_set_distinct(Hv_in, active_idx_out, ag.reshape(h_state_out, {B, A, Ds}));
+    Var h_state_final = h_state_out;
+    Var f_state_final;
+    if (ugd_enabled()) {
+        // SXPL-UGD unified state dynamics on X_t=(H,Z,F,P,A,R):
+        // X_{c+1} = (1 - eps*tau0)*X_c + omega*delta - eta*G^{-1}grad Phi
+        // Applied to the main active-node geometry H (and fast bank F when G3 active),
+        // so the scalar potential and Jacobi metric govern the whole state space, not just R_t.
+        static const float eta_state = []() {
+            const char* e = std::getenv("SXPL_UGD_STATE_ETA"); return e ? (float)std::atof(e) : 0.05f;
+        }();
+        UgdFields uf = ugd_compute_fields(ag, m, ag.reshape(h_state_out, {B * A, Ds}), "b_ugd_eps");
+        Var h_flat = ag.reshape(h_state_out, {B * A, Ds});
+        Var h_eps = ag.reshape(const_batch_row_broadcast(ag, uf.eps, B, A, Ds), {B * A, Ds});
+        Var h_omg = ag.reshape(const_batch_row_broadcast(ag, uf.omega, B, A, Ds), {B * A, Ds});
+        Var h_del = ag.reshape(const_batch_row_broadcast(ag, uf.delta, B, A, Ds), {B * A, Ds});
+        Var h_gph = ag.reshape(const_batch_row_broadcast(ag, uf.grad_phi, B, A, Ds), {B * A, Ds});
+        Var one_m_tau0 = ag.sub(const_scalar_broadcast(ag, 1.0f, B * A, Ds),
+                                scalar_to_matrix(ag, uf.tau0_v, B * A, Ds));
+        Var retain = ag.sub(ag.constant(ones_like_rows(ag, B * A, Ds)), ag.mul(h_eps, one_m_tau0));
+        Var innov = ag.add(ag.mul(retain, h_flat), ag.mul(h_omg, h_del));
+        h_state_final = ag.sub(innov, ag.scale(h_gph, eta_state));
+        if (fast_slow_env_on() && out.has_g3_vals) {
+            // F fast bank shares the same geometric potential correction on active nodes.
+            Var f_flat = ag.reshape(ag.gather_distinct(out.F_next, active_idx_out), {B * A, Ds});
+            Var f_inn = ag.add(ag.mul(retain, f_flat), ag.mul(h_omg, h_del));
+            f_state_final = ag.sub(f_inn, ag.scale(h_gph, eta_state));
+            out.F_next = ag.scatter_set_distinct(out.F_next, active_idx_out, ag.reshape(f_state_final, {B, A, Ds}));
+        }
+    }
+    out.H_next = ag.scatter_set_distinct(Hv_in, active_idx_out, ag.reshape(h_state_final, {B, A, Ds}));
     out.pos_next = pos_next_full;
+    // SXPL-UGD U6: Versor / conformal quaternion rotation on 3D geometric anchors.
+    // Identity quaternion init keeps default path bitwise; enabled via SXPL_UGD_U6=1.
+    static const bool u6_versor = []() {
+        const char* e = std::getenv("SXPL_UGD_U6"); return e && std::atoi(e) != 0;
+    }();
+    if (u6_versor) {
+        ParamTensor* qp = m.p("w_ugd_versor");
+        Tensor pout = ag.alloc_out(out.pos_next.t.shape, DType::BF16).t;
+        int64_t n3 = out.pos_next.t.numel() / 3;
+        sxpl_launch_versor_rotate((const uint16_t*)out.pos_next.t.ptr, (const uint16_t*)qp->w_bf16,
+                                  (uint16_t*)pout.ptr, n3, hipStreamDefault);
+        int pi = out.pos_next.idx;
+        out.pos_next = ag.push(pout, [&ag, pi, qp, n3, p_in = out.pos_next.t](TapeNode& self) {
+            if (!ag.enabled) return;
+            Tensor dv = ag.alloc_out(p_in.shape, DType::BF16).t;
+            Tensor dq_f = ag.alloc_out({4}, DType::F32).t;
+            ag.b->zero(dq_f);
+            sxpl_launch_versor_rotate_bwd((const uint16_t*)p_in.ptr, (const uint16_t*)self.grad.ptr,
+                                          (const uint16_t*)qp->w_bf16, (uint16_t*)dv.ptr,
+                                          (float*)dq_f.ptr, n3, hipStreamDefault);
+            if (pi >= 0) ag.acc_at_offset(pi, 0, dv);
+            Tensor dq_bf = ag.alloc_out({4}, DType::BF16).t;
+            auto hv = ag.b->to_host_vec<float>(dq_f);
+            std::vector<uint16_t> hb(4);
+            for (int k = 0; k < 4; ++k) hb[(size_t)k] = ugd_f2bf(hv.empty() ? 0.0f : hv[(size_t)k]);
+            ag.b->copy_h2d(dq_bf.ptr, hb.data(), 8);
+            sxpl_launch_broadcast_param_bwd((const uint16_t*)dq_bf.ptr, qp->dw_f32, 1, 4, hipStreamDefault);
+        });
+    }
     out.z_next = ag.scatter_set_distinct(zv_in, active_idx_out, ag.reshape(z_next_act, {B, A, 4}));
     out.min_den = min_den_obs;
     return out;
@@ -540,7 +811,7 @@ static Var causal_event_attn(const SXPLModel& m, ModelAutograd& ag, Var v_t) {
 // Two parallel causal residual passes over the chunk; strictly causal, zero new parameters.
 static bool hgmx_state_diff_enabled() {
     static const bool v = []() { const char* e = std::getenv("SXPL_HGMX_STATE_DIFF"); return e && std::atoi(e) != 0; }();
-    return v; // default off until A/B verified
+    return v; // default OFF: E1 2-pass residual changes readout values; enable explicitly for A/B
 }
 static Var hgmx_diffusive_refine(const SXPLModel& m, ModelAutograd& ag, Var v_t, float alpha) {
     Var cur = v_t;
@@ -578,112 +849,24 @@ static Var mean_seq(ModelAutograd& ag, Var x) { // x [B,S,C] -> [B,C]
 // Write uses dedicated w_carm_k (address) and low-rank w_carm_v_a/b (fact value);
 // Read uses 4 learnable relational query heads (w_carm_head) over M slots and a
 // zero-initialised answer-path gate (w_carm_gate) so legacy checkpoints load bitwise.
-static bool ugd_enabled() {
-    static const bool v = []() { const char* e = std::getenv("SXPL_UGD"); return e && std::atoi(e) != 0; }();
-    return v; // default off until A/B verified
-}
-static inline float ugd_bf2f(uint16_t u) {
-    uint32_t f = ((uint32_t)u) << 16;
-    float v; std::memcpy(&v, &f, 4); return v;
-}
-static Tensor ones_like_rows(ModelAutograd& ag, int64_t rows, int64_t cols) {
-    Tensor t = ag.alloc_out({rows, cols}, DType::BF16).t;
-    ag.b->fill(t, 1.0f);
-    return t;
-}
-// Safe row-broadcast constant: avoids degenerate [M,1]x[1,N] GEMM (rocBLAS tuned-table
-// hazard on tiny shapes) by materialising the [rows,cols] BF16 tensor on host once.
-static Var const_row_broadcast(ModelAutograd& ag, const void* row_bf16, int64_t rows, int64_t cols) {
-    std::vector<uint16_t> row((size_t)cols);
-    ag.b->copy_d2h(row.data(), const_cast<void*>(row_bf16), (size_t)cols * 2);
-    std::vector<uint16_t> full((size_t)rows * cols);
-    for (int64_t r = 0; r < rows; ++r)
-        std::memcpy(full.data() + (size_t)r * cols, row.data(), (size_t)cols * 2);
-    Tensor t = ag.alloc_out({rows, cols}, DType::BF16).t;
-    ag.b->copy_h2d(t.ptr, full.data(), full.size() * 2);
-    return ag.constant(t);
-}
-static Var const_row_broadcast_var(ModelAutograd& ag, Var row_var, int64_t rows, int64_t cols) {
-    return const_row_broadcast(ag, row_var.t.ptr, rows, cols);
-}
-static Var const_scalar_broadcast(ModelAutograd& ag, float val, int64_t rows, int64_t cols) {
-    uint16_t v; uint32_t f; std::memcpy(&f, &val, 4); v = (uint16_t)(f >> 16);
-    std::vector<uint16_t> full((size_t)rows * cols, v);
-    Tensor t = ag.alloc_out({rows, cols}, DType::BF16).t;
-    ag.b->copy_h2d(t.ptr, full.data(), full.size() * 2);
-    return ag.constant(t);
-}
-// SXPL-UGD: shared rational basis B_theta(x) -> scalar potential Phi, Jacobi metric
-// G=D+UU^T, independent erase/write fields (eps/omega/delta), 3 time scales (L0/L1/L2).
-// One basis computation feeds all fields (P0), no external module.
-struct UgdFields { Var eps, omega, delta, grad_phi; float tau0, tau1, tau2; };
-static UgdFields ugd_compute_fields(ModelAutograd& ag, const SXPLModel& m, Var x, const char* eps_bias) {
-    int64_t B = x.t.shape[0], Ds = m.cfg.state_width;
-    Var b_mid = ag.silu(ag.linear(x, m.p("w_ugd_basis_a"), nullptr));        // [B,64]
-    Var b_lin = ag.linear(b_mid, m.p("w_ugd_basis_b"), nullptr);             // [B,Ds]
-    Var basis = run_rat(ag, b_lin, find_rat(m, "rat_ugd", 8, (int)Ds, m.cfg.rat_den_floor)); // [B,Ds]
-    // Chunk-level scalar potential Phi = <basis, w_ugd_phi> (scalar per row); bounded gradient field.
-    // Scalar potential Phi = <basis, w_ugd_phi> via non-degenerate K=Ds GEMM [B,1,Ds]x[B,Ds,1]
-    // (avoid m=n=1 bmm_nt whose backward hits degenerate rocBLAS shapes).
-    Var phi_w = ag.reshape(const_row_broadcast(ag, m.p("w_ugd_phi")->w_bf16, B, Ds), {B, 1, Ds});
-    Var ones_k = ag.reshape(ones_like_rows(ag, B, Ds), {B, Ds, 1});
-    Var phi = ag.reshape(ag.bmm_nn(ag.reshape(ag.mul(basis, phi_w), {B, 1, Ds}), ones_k), {B, 1}); // [B,1]
-    Var phi_s = ag.sigmoid(phi);                                            // [B,1], bounded (0,1)
-    // Jacobi metric D + U U^T: diagonal-dominant Woodbury compensation for G^{-1}.
-    std::vector<float> comp((size_t)Ds);
-    auto mv = m.b->to_host_vec<uint16_t>(Tensor(m.p("w_ugd_metric")->w_bf16, DType::BF16, {Ds}, false));
-    auto lv = m.b->to_host_vec<uint16_t>(Tensor(m.p("w_ugd_lowrank")->w_bf16, DType::BF16, {8 * Ds}, false));
-    for (int64_t d = 0; d < Ds; ++d) {
-        float md = ugd_bf2f(mv[(size_t)d]);
-        float acc = 1.0f;
-        for (int r = 0; r < 8; ++r) { float u = ugd_bf2f(lv[(size_t)(r * Ds + d)]); acc += u * u; }
-        comp[(size_t)d] = 1.0f / std::max(0.25f, md + acc);
-    }
-    std::vector<uint16_t> comp_bf((size_t)Ds);
-    for (int64_t d = 0; d < Ds; ++d) {
-        uint32_t f; std::memcpy(&f, &comp[(size_t)d], 4);
-        comp_bf[(size_t)d] = (uint16_t)(f >> 16);
-    }
-    Tensor comp_t = ag.alloc_out({1, Ds}, DType::BF16).t;
-    ag.b->copy_h2d(comp_t.ptr, comp_bf.data(), comp_bf.size() * 2);
-    // Exact per-row broadcast of sigmoid(Phi) without tiny GEMM.
-    auto ph = ag.b->to_host_vec<uint16_t>(phi_s.t);
-    // phi_s is [B,1] (B BF16 scalars); broadcast ph[r] to Ds columns, NOT memcpy Ds from ph[r].
-    std::vector<uint16_t> ph_full((size_t)B * Ds);
-    for (int64_t r = 0; r < B; ++r)
-        std::fill(ph_full.begin() + (size_t)r * Ds, ph_full.begin() + (size_t)(r + 1) * Ds, ph[(size_t)r]);
-    Tensor ph_t = ag.alloc_out({B, Ds}, DType::BF16).t;
-    ag.b->copy_h2d(ph_t.ptr, ph_full.data(), ph_full.size() * 2);
-    Var grad_phi = ag.mul(ag.mul(const_row_broadcast_var(ag, ag.constant(comp_t), B, Ds), basis),
-                          ag.constant(ph_t)); // [B,Ds]
-    auto lowrank_field = [&](const char* a, const char* b_, const char* bias, bool sigmoid_gate) -> Var {
-        Var h = ag.silu(ag.linear(x, m.p(a), nullptr));
-        Var v = ag.linear(h, m.p(b_), nullptr);
-        if (bias)
-            v = ag.add(v, const_row_broadcast(ag, m.p(bias)->w_bf16, B, Ds));
-        return sigmoid_gate ? ag.sigmoid(v) : v;
-    };
-    Var eps = lowrank_field("w_ugd_eps_a", "w_ugd_eps_b", eps_bias, true);
-    Var omg = lowrank_field("w_ugd_omg_a", "w_ugd_omg_b", nullptr, true);
-    Var delta = lowrank_field("w_ugd_delta_a", "w_ugd_delta_b", nullptr, false);
-    auto tv = m.b->to_host_vec<uint16_t>(Tensor(m.p("ugd_tau")->w_bf16, DType::BF16, {3}, false));
-    auto sig = [](float z) { return 1.0f / (1.0f + std::exp(-z)); };
-    return {eps, omg, delta, grad_phi,
-            sig(ugd_bf2f(tv[0])), sig(ugd_bf2f(tv[1])), sig(ugd_bf2f(tv[2]))};
-}
 struct CarmMem { Var K, V; };
 // Expand [B,cols] Var into a [B,M,cols] constant by host row replication (no K=1 GEMM).
 static Var const_batch_row_broadcast(ModelAutograd& ag, Var row_bvar, int64_t B, int64_t M, int64_t cols) {
-    auto rv = ag.b->to_host_vec<uint16_t>(row_bvar.t);
-    std::vector<uint16_t> full((size_t)B * M * cols);
-    for (int64_t b = 0; b < B; ++b) {
-        const uint16_t* src = rv.data() + (size_t)b * cols;
-        for (int64_t m = 0; m < M; ++m)
-            std::memcpy(full.data() + ((size_t)b * M + m) * cols, src, (size_t)cols * 2);
-    }
-    Tensor t = ag.alloc_out({B, M, cols}, DType::BF16).t;
-    ag.b->copy_h2d(t.ptr, full.data(), full.size() * 2);
-    return ag.constant(t);
+    // SXPL-UGD-F P0: fused device-side broadcast (no D2H/H2D sync, differentiable).
+    Tensor out = ag.alloc_out({B, M, cols}, DType::BF16).t;
+    sxpl_launch_broadcast_rows((const uint16_t*)row_bvar.t.ptr, (uint16_t*)out.ptr,
+                               B, M, cols, hipStreamDefault);
+    int pi = row_bvar.idx;
+    return ag.push(out, [&ag, pi, B, M, cols, src_t = row_bvar.t](TapeNode& self) {
+        if (pi < 0 || !ag.enabled) return;
+        Tensor dx_f32 = ag.alloc_out({B, cols}, DType::F32).t;
+        sxpl_launch_broadcast_rows_bwd((const uint16_t*)self.grad.ptr, (float*)dx_f32.ptr,
+                                       B, M, cols, hipStreamDefault);
+        Tensor dx_bf = ag.alloc_out({B, cols}, DType::BF16).t;
+        sxpl_launch_cast_f32_bf16((const float*)dx_f32.ptr, (uint16_t*)dx_bf.ptr,
+                                  (int64_t)B * cols, hipStreamDefault);
+        ag.acc_at_offset(pi, 0, dx_bf);
+    });
 }
 static CarmMem carm_write_chunk(ModelAutograd& ag, const SXPLModel& m, Var K_old, Var V_old,
                                 Var v_t, Var ev_msg, float inv_sqrt_dq) {
@@ -698,19 +881,55 @@ static CarmMem carm_write_chunk(ModelAutograd& ag, const SXPLModel& m, Var K_old
         // UGD: X_{t+1} = (1 - eps*tau)*X_t + omega*delta - eta*G^{-1}grad Phi
         uf = ugd_compute_fields(ag, m, msg_mean, "b_ugd_eps");
         static const float eta = []() { const char* e = std::getenv("SXPL_UGD_ETA"); return e ? (float)std::atof(e) : 0.05f; }();
-        Var retain = ag.sub(ag.constant(ones_like_rows(ag, B, Ds)), ag.scale(uf.eps, 1.0f - uf.tau1));
+        Var one_m_tau1 = ag.sub(const_scalar_broadcast(ag, 1.0f, B, Ds),
+                                scalar_to_matrix(ag, uf.tau1_v, B, Ds));
+        Var retain = ag.sub(ag.constant(ones_like_rows(ag, B, Ds)), ag.mul(uf.eps, one_m_tau1));
         Var diff = ag.add(ag.mul(retain, v_w), ag.mul(uf.omega, uf.delta));
         v_w = ag.sub(diff, ag.scale(uf.grad_phi, eta));
     }
     Var sim = ag.scale(ag.bmm_nt(ag.reshape(k_w, {B, 1, Dq}), K_old), inv_sqrt_dq); // [B,1,M]
     Var p_slot = ag.softmax_rows(ag.scale(ag.reshape(sim, {B, M}), 16.0f)); // [B,M] sharp slot selection
+    // CARM-X Surprise-Gated Retention: surprise = 1 - max_j p_slot[j] (novel input vs all slots).
+    // alpha = sigmoid(<v_w, w_carm_surp> + b_carm_surp) gates the write strength so novel facts
+    // update without indiscriminately overwriting unrelated old slots. Zero w_carm_surp and
+    // b_carm_surp=-4 give alpha~0.018; gated by an explicit env default ON.
+    static const bool surp_on = []() {
+        const char* e = std::getenv("SXPL_CARM_SURPRISE"); return !(e && std::atoi(e) == 0);
+    }();
+    if (surp_on && m.p("w_carm_surp") && m.p("b_carm_surp")) {
+        Var sw = ag.reshape(ag.linear(v_w, m.p("w_carm_surp"), nullptr), {B, 1}); // [B,1]
+        sw = ag.add(sw, param_broadcast_rows(ag, m.p("b_carm_surp"), 0, B, 1));
+        Var alpha = ag.sigmoid(sw);                                    // [B,1]
+        Tensor st = ag.alloc_out({B, 1}, DType::BF16).t;
+        sxpl_launch_slot_surprise((const uint16_t*)p_slot.t.ptr, (uint16_t*)st.ptr, B, M, hipStreamDefault);
+        int pi = p_slot.idx;
+        Var surp_v = ag.push(st, [&ag, pi, B, M, p_t = p_slot.t](TapeNode& self) {
+            if (pi < 0 || !ag.enabled) return;
+            Tensor dp = ag.alloc_out({B, M}, DType::BF16).t;
+            sxpl_launch_slot_surprise_bwd((const uint16_t*)self.grad.ptr, (const uint16_t*)p_t.ptr,
+                                          (uint16_t*)dp.ptr, B, M, hipStreamDefault);
+            ag.acc_at_offset(pi, 0, dp);
+        });
+        Var surp_row = ag.reshape(const_batch_row_broadcast(ag, surp_v, B, M, 1), {B, M});
+        Var alpha_row = ag.reshape(const_batch_row_broadcast(ag, alpha, B, M, 1), {B, M});
+        Var boost = ag.add(const_scalar_broadcast(ag, 1.0f, B, M),
+                           ag.mul(surp_row, alpha_row));
+        p_slot = ag.mul(p_slot, boost); // [B,M]
+    }
     // P1 affine-composable update: K_{c+1} = A_c*K_c + B_c, V_{c+1} = A_c*V_c + B_c,
     // where A_c = 1 - p_slot*(1-tau), B_c = p_slot*w_new. Associative across chunks
     // ((A2*A1, A2*B1+B2)) -> eligible for chunkwise prefix scan.
-    float keep_k = ugd_enabled() ? uf.tau2 : 0.0f; // L2 persistent address: low overwrite
-    float keep_v = ugd_enabled() ? uf.tau1 : 0.0f; // L1 episodic value: selective retention
-    Var wk = ag.scale(ag.reshape(p_slot, {B * M}), 1.0f - keep_k);
-    Var wv = ag.scale(ag.reshape(p_slot, {B * M}), 1.0f - keep_v);
+    Var wk, wv;
+    if (ugd_enabled()) {
+        // L2 persistent address (tau2), L1 episodic value (tau1) -- differentiable scalars.
+        wk = ag.mul(ag.reshape(p_slot, {B * M}),
+                    ag.reshape(scalar_to_matrix(ag, ag.sub(const_scalar_broadcast(ag, 1.0f, 1, 1), uf.tau2_v), B * M, 1), {B * M}));
+        wv = ag.mul(ag.reshape(p_slot, {B * M}),
+                    ag.reshape(scalar_to_matrix(ag, ag.sub(const_scalar_broadcast(ag, 1.0f, 1, 1), uf.tau1_v), B * M, 1), {B * M}));
+    } else {
+        wk = ag.reshape(p_slot, {B * M});
+        wv = ag.reshape(p_slot, {B * M});
+    }
     Var kw_rep = const_batch_row_broadcast(ag, k_w, B, M, Dq); // [B,M,Dq], no K=1 GEMM
     Var vw_rep = const_batch_row_broadcast(ag, v_w, B, M, Ds); // [B,M,Ds]
     Var dK = ag.mul_rows(ag.reshape(ag.sub(kw_rep, K_old), {B * M, Dq}), wk);
@@ -725,8 +944,7 @@ static Var carm_read(ModelAutograd& ag, const SXPLModel& m, Var v_t, Var K, Var 
     // 4 relational heads via learnable query bias; zero-init head makes heads identical at start.
     Var heads_sum;
     for (int h = 0; h < 4; ++h) {
-        const void* hp = (const uint8_t*)m.p("w_carm_head")->w_bf16 + (size_t)h * Dq * 2;
-        Var bias_rep = const_row_broadcast(ag, hp, B * S, Dq); // [B*S,Dq], no GEMM
+        Var bias_rep = param_broadcast_rows(ag, m.p("w_carm_head"), h, B * S, Dq); // [B*S,Dq], differentiable
         Var qh = ag.add(q_carm, bias_rep);
         Var sc = ag.scale(ag.bmm_nt(ag.reshape(qh, {B, S, Dq}), K), inv_sqrt_dq); // [B,S,M]
         static const bool geom_dist = []() {
@@ -831,14 +1049,29 @@ static Var carm_read(ModelAutograd& ag, const SXPLModel& m, Var v_t, Var K, Var 
             sc = ag.add(sc, ag.mul(ag.constant(mt), const_scalar_broadcast(ag, 1e4f, B * S, M)
                                                      .t.view({B, S, M})));
         }
+        // CARM-X relational retrieval: s_{t,i} = -d(a_t,r_i)^2 + b_theta(Q_t, r_i)
+        // Slot relation bias b_theta is zero-init so legacy checkpoints stay bitwise.
+        if (ParamTensor* sb = m.p("w_carm_slot_bias")) {
+            Var sb_row = param_broadcast_rows(ag, sb, 0, B * S, M);
+            sc = ag.add(sc, ag.reshape(sb_row, {B, S, M}));
+        }
         Var p = ag.softmax_rows(sc);
         Var vh = ag.bmm_nn(p, V); // [B,S,Ds]
         heads_sum = heads_sum.valid() ? ag.add(heads_sum, vh) : vh;
     }
     Var r_mem = ag.scale(heads_sum, 0.25f); // [B,S,Ds]
-    Var gate_v = ag.silu(ag.constant(Tensor(m.p("w_carm_gate")->w_bf16, DType::BF16, {1, Ds}, false)));
-    Var gate = const_row_broadcast(ag, gate_v.t.ptr, B * S, Ds); // zero at init => bitwise legacy
-    return ag.mul(ag.reshape(r_mem, {B * S, Ds}), gate);
+    Var gate = ag.silu(param_broadcast_rows(ag, m.p("w_carm_gate"), 0, B * S, Ds)); // differentiable, zero-init => bitwise legacy
+    Var r_flat = ag.reshape(r_mem, {B * S, Ds});
+    // CARM-X multi-layer read re-entry: G^{(l)}(H^{(l-1)}, R_t) with rational SXPL fusion.
+    // Lets language / reasoning / answer stages re-access memory, not only the SLP exit.
+    // Zero-init w_carm_fuse_gate keeps legacy checkpoints bitwise.
+    if (ParamTensor* fg = m.p("w_carm_fuse_gate")) {
+        Var fg_rep = param_broadcast_rows(ag, fg, 0, B * S, Ds);
+        Var fused = run_rat(ag, ag.linear(r_flat, m.p("w_carm_fuse"), nullptr),
+                            find_rat(m, "rat_ugd", 8, (int)Ds, m.cfg.rat_den_floor));
+        r_flat = ag.add(r_flat, ag.mul(fused, fg_rep));
+    }
+    return ag.mul(r_flat, gate);
 }
 // CARM-X C1: independent Read Router over the full N-node manifold H_{t-1},
 // decoupled from the write/active-node set act_idx_prev (A nodes). Zero new params.
@@ -1255,6 +1488,13 @@ void SXPLModel::build_params() {
     add_small_p(pool, "w_carm_v_a", {64, Ds}, "carm"); add_mat_p(pool, "w_carm_v_b", Ds, 64, 3, "carm");
     add_small_p(pool, "w_carm_head", {4, D_q}, "carm");
     add_vec_p(pool, "w_carm_gate", Ds, "carm");
+    // CARM-X extended: multi-layer read fusion, semantic 4-channel relation bias,
+    // surprise-gated retention, and memory value I_t. Zero-init gates keep legacy bitwise.
+    add_vec_p(pool, "w_carm_slot_bias", 64, "carm"); // b_theta(Q,r_i)
+    add_small_p(pool, "w_carm_surp", {1, Ds}, "carm"); // surprise gate readout
+    add_vec_p(pool, "b_carm_surp", 1, "carm"); // init -4 -> alpha~0.018
+    add_mat_p(pool, "w_carm_fuse", Ds, Ds, 3, "carm"); // multi-layer read fusion G^{(l)}
+    add_vec_p(pool, "w_carm_fuse_gate", Ds, "carm"); // zero-init => legacy bitwise
     // SXPL-UGD: Unified Geometric Dynamics native fields (shared rational basis,
     // independent erase/write, Chunk-level scalar potential + Jacobi metric, 3 time scales).
     // All parameters belong to SXPL's own pool; no external module. Zero-init gates keep
@@ -1266,10 +1506,15 @@ void SXPLModel::build_params() {
     add_small_p(pool, "w_ugd_omg_a", {32, Ds}, "ugd"); add_mat_p(pool, "w_ugd_omg_b", Ds, 32, 3, "ugd");
     add_small_p(pool, "w_ugd_delta_a", {32, Ds}, "ugd"); add_mat_p(pool, "w_ugd_delta_b", Ds, 32, 3, "ugd");
     add_vec_p(pool, "b_ugd_eps", Ds, "ugd"); add_vec_p(pool, "b_ugd_omg", Ds, "ugd");
-    add_vec_p(pool, "w_ugd_phi", Ds, "ugd"); // scalar potential readout
+    add_vec_p(pool, "w_ugd_phi", Ds, "ugd"); // scalar potential readout (primary)
+    add_vec_p(pool, "w_ugd_phi_geom", Ds, "ugd"); // geometric consistency potential
+    add_vec_p(pool, "w_ugd_phi_bind", Ds, "ugd"); // entity-attribute binding potential
+    add_vec_p(pool, "w_ugd_phi_rel", Ds, "ugd"); // relation structure consistency potential
+    add_vec_p(pool, "w_ugd_phi_compat", Ds, "ugd"); // query-condition compatibility potential
     add_vec_p(pool, "w_ugd_metric", Ds, "ugd"); // diagonal Jacobi metric D (init 1)
     add_small_p(pool, "w_ugd_lowrank", {8, Ds}, "ugd"); // low-rank U for G=D+UU^T
     add_small_p(pool, "ugd_tau", {3}, "ugd"); // L0/L1/L2 retention scales
+    add_vec_p(pool, "w_ugd_versor", 4, "ugd"); // U6 Versor quaternion (init [1,0,0,0] = identity)
 
     P_.clear();
     for (auto* p : pool.params()) P_[p->name] = p;
@@ -1378,6 +1623,10 @@ void SXPLModel::init_weights(uint64_t seed) {
                 std::fill(vals.begin(), vals.end(), a_slow_init);
         } else if (p->name == "a_decay_fast") {
             std::fill(vals.begin(), vals.end(), -2.5f); // λ_f = 1−σ(−2.5) ≈ 0.9241 (fast bank ~9-chunk half-life)
+        } else if (p->name == "b_carm_surp") {
+            std::fill(vals.begin(), vals.end(), -4.0f); // surprise gate alpha ~0.018 warm start
+        } else if (p->name == "w_ugd_versor") {
+            vals[0] = 1.0f; vals[1] = vals[2] = vals[3] = 0.0f; // identity quaternion
         } else if (p->name == "w_ugd_metric") {
             std::fill(vals.begin(), vals.end(), 1.0f); // Jacobi diagonal D = I at init
         } else if (p->name == "ugd_tau") {

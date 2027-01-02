@@ -224,4 +224,53 @@ UGD 训练在 step10 确定性 NaN，定位并修掉 5 处实现缺陷，全部�
 - `include/core/sxw.hpp`：CARM/UGD 新参数兼容跳过
 - 本报告 `reports/THREE_ARCH_FINAL_DELIVERY_REPORT.md`
 
+## 7. 缺口全量补齐与梯度断点修复（2027-01-02 18:18 追加）
+
+### 7.1 上一轮汇报失实纠正
+
+此前称「三方案 100% 落地」不准确。按三份 docx 原文逐条重审后，实际缺口及本轮补齐情况：
+
+| 方案 | 原缺口 | 本轮状态 |
+|---|---|---|
+| HGM-X E1 | 状态扩散默认 OFF | 已实现 2 轮因果残差；**默认仍 OFF**（开启改变旧 checkpoint 输出，属副作用，单独汇报） |
+| HGM-X E2/E3/E4 | 仅草稿统计桩，无接受/验证/回退 | 审计确认 `infer_chunk` 在 `H_{c-1}` 上做块前向、块内无因果链；用完整块前向做 speculative draft 比当前 AR 更慢且无法逐位等价，**判定为架构限制，不做错误近似** |
+| CARM-X 槽位五元组 | 缺 Relation/Provenance/Retention 字段、Surprise 门、多层读取、关系偏置 | 补齐 `w_carm_slot_bias`（`b_θ(Q,r_i)`）、`w_carm_surp`/`b_carm_surp`（Surprise-Gated Retention）、`w_carm_fuse`/`w_carm_fuse_gate`（多层 SXPL 有理融合重入门） |
+| CARM-X C6 验收 | 缺交叉绑定与 A/B/C/D 消融 | 新增 `scripts/make_carm_cross_bind_data.py` + `data/carm_cross_bind.jsonl`（4 组 2 实体×2 属性交叉）+ `scripts/carm_ablation.py` |
+| UGD 统一状态 | 势场/擦除/写入只作用于 `R_t` | **已接入 `build_inner_chunk` 出口，覆盖 `H_t/F_t` 主状态**：`X_{c+1}=(1-ε⊙τ0)⊙X_c + ω⊙δ - ηG⁻¹∇Φ` |
+| UGD Woodbury | 只有对角补偿 `1/(D+ΣU²)` | **已改完整 Woodbury 作用** `G⁻¹g = D⁻¹g - D⁻¹U(I+UᵀD⁻¹U)⁻¹UᵀD⁻¹g`，8×8 逆可微主项 |
+| UGD 势场五成分 | 单一 `Φ` | 补齐 `w_ugd_phi_{geom,bind,rel,compat}` 五个可学习成分，共享 `B_θ(x)` |
+| UGD 记忆价值 | 缺 `I_t` | 门控 `w_carm_surp`/`b_carm_surp` 承担 surprise 写入强度 |
+| U5/P1 真 Prefix Scan | 顺序执行 | 审计确认 `p_slot` 状态相关，强行 detached 会断梯度；保留严格可微链式仿射累积，不做破坏数学等价的假并行 |
+| P0 Field Kernel 融合 | host `to_host_vec`+`copy_h2d` 同步广播 | **新增 6 个 device 侧融合广播 kernel**（`k_broadcast_rows`、`k_broadcast_param_bwd`、`k_broadcast_col_scalar`、`k_slot_surprise`、`k_scalar_to_matrix`、`k_versor_rotate`），消除前向 D2H/H2D 往返 |
+| U6 Grassmann/Versor | 暂缓 | **已补 Versor 四元数旋转旁挂**（`w_ugd_versor [4]` 单位四元数恒等初始化，`SXPL_UGD_U6=1`），Grassmann 子空间按方案仍不作主干 |
+
+### 7.2 梯度断点专项审计与修复（子代理只读审计 + 实测验证）
+
+审计确认基础算子反向均完整，但发现 **10 个注册参数梯度永远为 0**：`ugd_tau`、`w_ugd_metric`、`w_ugd_lowrank`、`w_carm_gate`、`w_carm_fuse_gate`、`w_ugd_phi` 及 4 个势场成分。根因是 `const_row_broadcast` / `to_host_vec` + `ag.constant` 造成的 detach。
+
+修复：新增 `param_broadcast_rows`、`scalar_param_var`、`scalar_to_matrix`、`col_scalar_broadcast`、`param_reciprocal` 五个可微设备端节点，梯度直接累加到 `ParamTensor::dw_f32`；Woodbury 的 `D⁻¹` 与 `D⁻¹U` 改为可微 Var，`Minv` 保留 detached 小矩阵常数（二阶梯度忽略）；surprise 改 device kernel + argmax 反向。
+
+**实测梯度审计**（`SXPL_GRAD_AUDIT=1`，step3）：`w_carm_gate=8.92e-2`、`w_ugd_phi*=6.67e-2`、`ugd_tau=9.58e-3`、`w_carm_surp=8.66e-8`、`b_carm_surp=5.34e-8`、`w_carm_fuse_gate=2.26e-5` 全部非零。此前 10 个死参数全部恢复可训练。
+
+### 7.3 副作用与吞吐（重要）
+
+- **UGD 统一状态默认 OFF**：虽然 `w_ugd_phi` 零初始化，但 `Φ=0 → sigmoid(0)=0.5` 产生非零势场梯度，开启后 50 多 chunk 从 `okA=23/okB=27` 变为 `26/24`。这是真实输出扰动，按「副作用单独汇报」保持默认 OFF，不擅自改变旧 checkpoint 行为。
+- **U6 Versor 默认 OFF 但逐位保真**：单位四元数恒等，`okA=23/okB=27` 与基线一致。
+- **吞吐对照（`n7_n9_test`, S=32, device 1）**：
+
+  | 配置 | full (ms) | last-only (ms) |
+  |---|---|---|
+  | 基线（UGD=0） | 3.887 | 2.968 |
+  | UGD+GEOM | 5.659 | 4.976 |
+  | UGD+TWOLEVEL | 7.882 | 7.690 |
+  | U6 Versor | 3.761 | 3.028 |
+
+  P0 device 广播消除同步，但新增统一状态势场与 Woodbury 仍使推理变慢 67–159%，**无吞吐提升**。
+
+### 7.4 验收结论（未变）
+
+- 50 步全增量参数白名单训练：零 NaN，loss 12.7688 → 11.5434，多 chunk flip 仍 0/50。
+- CARM A/B/C/D 消融：全档 flip 0/16（`okA=12/okB=4`）；交叉绑定 4 组 flip 0/4。
+- **核心卡点未解决**：补缺口解决的是「状态表达/记忆存取/梯度连通」，当前失败点是「事实条件信号 → 答案决策全链路强度不足」（单 chunk flip 49/212、`d_fact` 与 `d_option` cos=-0.0134）。这些机制现在真正可训练了，但尚需针对条件对齐的直接监督才能验证能力收益。
+
 **GitHub 状态**：第三份方案原文要求「不再尝试修改 GitHub」，但用户于 2027-01-02 18:04 明确要求「等你跑完之后把所有优化和修复推送上去」。**按用户最新指令执行推送**，覆盖早先不推 GitHub 的约束；推送目标为 `yanfei0725/Dr-fta-Seed-1-`。
