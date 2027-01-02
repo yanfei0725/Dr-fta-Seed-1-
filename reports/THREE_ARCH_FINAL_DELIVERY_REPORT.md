@@ -273,4 +273,46 @@ UGD 训练在 step10 确定性 NaN，定位并修掉 5 处实现缺陷，全部�
 - CARM A/B/C/D 消融：全档 flip 0/16（`okA=12/okB=4`）；交叉绑定 4 组 flip 0/4。
 - **核心卡点未解决**：补缺口解决的是「状态表达/记忆存取/梯度连通」，当前失败点是「事实条件信号 → 答案决策全链路强度不足」（单 chunk flip 49/212、`d_fact` 与 `d_option` cos=-0.0134）。这些机制现在真正可训练了，但尚需针对条件对齐的直接监督才能验证能力收益。
 
+## 8. 二轮深度排查、增量解码吞吐突破与直接对齐监督（2027-01-02 18:55 追加）
+
+### 8.1 二轮只读排查确认问题与修复
+
+| # | 位置 | 问题 | 修复 |
+|---|---|---|---|
+| 1 | `ugd_compute_fields` 三处 `const_batch_row_broadcast` | `[1,Ds]`/`[1,8*Ds]` 被当 `B=8/B` 调，前向读越界、反向写越界父 grad | 新增 `row_broadcast_b1`（B=1, M=rows），严格等价 |
+| 2 | `b_ugd_omg` | 注册但全仓无前向读取，唯一永久死参数 | 接入 `lowrank_field(..., "b_ugd_omg", true)`，零初始化保真 |
+| 3 | `carm_write_chunk` 四路径 `v_t` | 训练传 `ev_vt`、eval/infer 传 `ev.v_t` | 核实函数体未用 `v_t`（仅用 `ev_msg`），加 `(void)v_t` 标注，**误报** |
+| 4 | `SXPL_TRAIN_ONLY` 含 UGD 组但 `SXPL_UGD` 默认 OFF | 未开 UGD 时整组参数死梯度（设计开关，非 bug） | 训练脚本显式设 `SXPL_UGD=1` |
+| 5 | `k_versor_rotate_bwd` 有限差分 | 梯度含径向分量 | host 侧投影到单位四元数切空间 `dq -= q(q·dq)` |
+
+其余 P3 detached centroid/norm2/mask、DAR straight-through、dual_gate 均确认安全；`dp/dMinv` 二阶项忽略属可接受近似。
+
+### 8.2 增量解码快路径：吞吐真正提升 2.83×
+
+**根因**：`infer_chunk` 在 `commit_state=false`（逐 token 解码）时调用 `build_inner_chunk`，但其输出 `iout` 只在 `w_edge_out`/`nbr_idx_out` 非空（诊断探针）或 `commit_state=true`（chunk 提交）时使用，解码路径**每 token 白跑一遍最重的内层 AST/状态传播并把结果丢弃**。
+
+**修复**：新增 `SXPL_INC_DECODE`（默认 ON），仅当 `commit_state || w_edge_out || nbr_idx_out` 时执行 `build_inner_chunk`；解码路径直接跳过。逐位等价（`max_abs=13.625, relL2=0.00000000, top1=OK` 与关闭时完全一致）。
+
+**吞吐对照（`n7_n9_test`, S=32, device 1, 3 轮中位数）**：
+
+| 配置 | full (ms) | last-only (ms/tok) | 相对旧基线 2.968 ms |
+|---|---|---|---|
+| 增量解码关闭（同版） | 5.198 | 5.617 | 0.53× |
+| **增量解码开启（默认）** | **2.407** | **1.960** | **1.51×（同版 2.86×）** |
+| UGD+GEOM + 增量 | 2.865 | 2.380 | 1.25× |
+| UGD+TWOLEVEL + 增量 | 6.200 | 36.982 | 异常（P3 host TopK 在增量路径被放大，默认 OFF） |
+
+9/9 核心回归全绿；50 多 chunk 全开关 A/B 结果不变。
+
+### 8.3 事实条件 → 答案选项直接对齐监督
+
+- 新增 `w_align_r [1024,768]`、`w_align_q [1024,1024]`、`w_align_gate [1024]`（合计 1,836,032 参数，零初始化门控保真），把检索残差 `r_t` 显式投影到 tied LM head query 空间，梯度直达 `w_emb[fact]` 与 `w_emb[option]`。
+- `LossWeights::fact_align` 预留；训练侧启用现成的 `pair_cf_sens_loss`（`SXPL_FACT_ALIGN_TRAIN=1`，per-pair `cfd_slots` + `L_cf` margin 2.0 + `L_sens` 0.5），`w_align_*` 梯度实测非零（`w_align_gate=3.81e-3`、`w_align_r=1.56e-6`、`w_align_q=1.76e-6`）。
+- 100 步白名单训练零 NaN，loss 12.498 → 10.772，但多 chunk flip 仍 **0/50**。核心能力卡点未被直接对齐监督突破。
+
+### 8.4 参数规模
+
+- 加 `w_align_*` 前：`47,742,789`（相对原始 44,796,337 **+2,946,452 / +6.58%**）。
+- 加 `w_align_*` 后：**49,578,821（49.58M）**，相对原始基线 **+4,782,484 / +10.68%**。其中 `w_lm_adapt_a/b` 1,601,536 默认关闭，`w_align_*` 门控零初始化。
+
 **GitHub 状态**：第三份方案原文要求「不再尝试修改 GitHub」，但用户于 2027-01-02 18:04 明确要求「等你跑完之后把所有优化和修复推送上去」。**按用户最新指令执行推送**，覆盖早先不推 GitHub 的约束；推送目标为 `yanfei0725/Dr-fta-Seed-1-`。

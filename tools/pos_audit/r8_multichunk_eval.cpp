@@ -151,14 +151,23 @@ int main(int argc, char** argv) {
     int max_len = 0; for (auto& p : train) max_len = std::max(max_len, (int)std::max(p.a.size(), p.b.size()));
     int max_c = max_len / S + 1;
     printf("[r8] max_len=%d max_chunks=%d\n", max_len, max_c);
+    // Fact-Option direct alignment: sample A/B pairs whose answer slot falls in the same
+    // chunk so pair_cf_sens_loss can apply per-pair contrastive margin on the answer position.
+    const int align_chunk = 1;
+    std::vector<const Pair*> align_pool;
+    for (const auto& p : train) if (p.ans_pos / S == align_chunk) align_pool.push_back(&p);
+    const bool align_on = std::getenv("SXPL_FACT_ALIGN_TRAIN") != nullptr && !align_pool.empty();
+    printf("[r8] align_train=%d align_pool=%zu align_chunk=%d\n", (int)align_on, align_pool.size(), align_chunk);
 
     for (int st = 1; st <= steps; ++st) {
         sx.pool.zero_grads(b);
         // Build B rows: P A-rows at [0..P-1], P B-rows at [B/2..B/2+P-1].
         std::vector<std::vector<int32_t>> rows(B, std::vector<int32_t>(max_c * S, 1));
         std::vector<int32_t> ans_slot(B, 0), gold(B, 0);
+        std::vector<int32_t> pair_slots(P, -1);
         for (int p = 0; p < P; ++p) {
-            const auto& pr = train[rng() % train.size()];
+            const auto& pr = align_on ? *align_pool[rng() % align_pool.size()] : train[rng() % train.size()];
+            if (p < P && align_on) pair_slots[p] = pr.ans_pos % S;
             const auto& seq_a = (p % 2 == 0) ? pr.a : pr.b;
             const auto& seq_b = (p % 2 == 0) ? pr.b : pr.a;
             const auto& ga = (p % 2 == 0) ? pr.ans_a : pr.ans_b;
@@ -194,6 +203,12 @@ int main(int argc, char** argv) {
         in.tokens_i32 = d_tok; in.targets_lm_i32 = d_lm;
         in.targets_ast_i32 = d_ast; in.targets_rec_i32 = d_rec;
         LossWeights lw; lw.lm = 1.0f; lw.stable = 0; lw.route = 0;
+        if (align_on) {
+            Tensor d_ps = Tensor(b->malloc_raw((size_t)P * 4), DType::I32, {P}, false);
+            b->copy_h2d(d_ps.ptr, pair_slots.data(), (size_t)P * 4);
+            in.cfd_slots = d_ps; in.cfd_pairs = P; in.cfd_chunk = align_chunk;
+            lw.cfd = 2.0f; lw.sens = 0.5f;
+        }
         StepOutput out = sx.train_step(in, lw, 2, true, false);
         if (!std::isfinite(out.loss_lm)) {
             printf("[r8] non-finite at step %d loss_lm=%.6f\n", st, out.loss_lm);
@@ -208,7 +223,8 @@ int main(int argc, char** argv) {
             static const char* watch[] = {"ugd_tau", "w_ugd_metric", "w_ugd_lowrank",
                 "w_carm_gate", "w_carm_fuse_gate", "w_ugd_phi", "w_ugd_phi_geom",
                 "w_ugd_phi_bind", "w_ugd_phi_rel", "w_ugd_phi_compat",
-                "w_carm_slot_bias", "w_carm_surp", "b_carm_surp", "w_carm_head"};
+                "w_carm_slot_bias", "w_carm_surp", "b_carm_surp", "w_carm_head",
+                "w_align_r", "w_align_q", "w_align_gate"};
             for (auto* p : sx.pool.params()) {
                 bool hit = false;
                 for (auto w : watch) if (p->name == w) { hit = true; break; }

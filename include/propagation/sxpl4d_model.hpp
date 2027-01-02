@@ -23,6 +23,7 @@ struct LossWeights {
     float route = 0.02f; // E1 DAR differentiable active-routing credit assignment (SXPL_DAR=0 disables)
     float cfd = 0.0f;    // E4 counterfactual dependency margin loss (enabled only on CFD batch)
     float sens = 0.0f;   // R2-CSMPS: answer-position SLP readout sensitivity floor (only with cfd_slots)
+    float fact_align = 0.0f; // Fact-Option direct pairwise contrastive alignment (A/B answer rows)
 };
 
 // Stage schedules from doc (LM, AST, cons, recover, stable)

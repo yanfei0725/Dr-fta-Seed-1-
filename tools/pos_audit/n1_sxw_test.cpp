@@ -35,7 +35,8 @@ int main(int argc, char** argv) {
                 return nm == "w_lm_adapt_a" || nm == "w_lm_adapt_b" ||
                        nm.rfind("w_carm_", 0) == 0 || nm.rfind("b_carm_", 0) == 0 ||
                        nm.rfind("w_ugd_", 0) == 0 || nm.rfind("b_ugd_", 0) == 0 ||
-                       nm.rfind("rat_ugd_", 0) == 0 || nm == "ugd_tau";
+                       nm.rfind("rat_ugd_", 0) == 0 || nm == "ugd_tau" ||
+                       nm.rfind("w_align_", 0) == 0;
             };
             size_t last = std::string::npos;
             std::string lname;

@@ -327,6 +327,23 @@ static Var col_scalar_broadcast(ModelAutograd& ag, Var x, int64_t B, int64_t col
         ag.acc_at_offset(xi, 0, dx);
     });
 }
+// Differentiable [1,cols] -> [rows,cols] row broadcast (B=1, M=rows).
+// Distinct from const_batch_row_broadcast which expects input [B,cols] with matching B.
+static Var row_broadcast_b1(ModelAutograd& ag, Var row_1cols, int64_t rows, int64_t cols) {
+    Tensor out = ag.alloc_out({rows, cols}, DType::BF16).t;
+    sxpl_launch_broadcast_rows((const uint16_t*)row_1cols.t.ptr, (uint16_t*)out.ptr,
+                               1, rows, cols, hipStreamDefault);
+    int pi = row_1cols.idx;
+    return ag.push(out, [&ag, pi, rows, cols, src_t = row_1cols.t](TapeNode& self) {
+        if (pi < 0 || !ag.enabled) return;
+        Tensor dx_f = ag.alloc_out({1, cols}, DType::F32).t;
+        sxpl_launch_broadcast_rows_bwd((const uint16_t*)self.grad.ptr, (float*)dx_f.ptr,
+                                       1, rows, cols, hipStreamDefault);
+        Tensor dx = ag.alloc_out({1, cols}, DType::BF16).t;
+        sxpl_launch_cast_f32_bf16((const float*)dx_f.ptr, (uint16_t*)dx.ptr, cols, hipStreamDefault);
+        ag.acc_at_offset(pi, 0, dx);
+    });
+}
 // Differentiable [1,1] -> [rows,cols] scalar broadcast for ugd_tau retention scales.
 static Var scalar_to_matrix(ModelAutograd& ag, Var x, int64_t rows, int64_t cols) {
     int64_t n = rows * cols;
@@ -418,7 +435,7 @@ static UgdFields ugd_compute_fields(ModelAutograd& ag, const SXPLModel& m, Var x
         Var ur = param_broadcast_rows(ag, up, r, 1, Ds); // [1,Ds], differentiable
         u_v = u_v.valid() ? ag.concat_all({u_v, ur}) : ur;
     }
-    Var dinv_8 = ag.reshape(const_batch_row_broadcast(ag, dinv_v, 8, 1, Ds), {8, Ds});
+    Var dinv_8 = row_broadcast_b1(ag, dinv_v, 8, Ds); // [8,Ds]
     Var du_v = ag.mul(u_v, dinv_8); // [8,Ds] differentiable
     std::vector<uint16_t> minv_bf(64);
     for (int i = 0; i < 64; ++i) minv_bf[(size_t)i] = ugd_f2bf(Minv[i / 8][i % 8]);
@@ -427,11 +444,11 @@ static UgdFields ugd_compute_fields(ModelAutograd& ag, const SXPLModel& m, Var x
     // Exact per-row broadcast of sigmoid(Phi) without tiny GEMM.
     Var ph_v = col_scalar_broadcast(ag, phi_s, B, Ds); // differentiable
     Var g = ag.mul(basis, ph_v);                                            // [B,Ds] raw grad Phi
-    Var dinv_b = ag.reshape(const_batch_row_broadcast(ag, dinv_v, B, 1, Ds), {B, Ds});
+    Var dinv_b = row_broadcast_b1(ag, dinv_v, B, Ds); // [B,Ds]
     Var d1 = ag.mul(g, dinv_b);                                             // [B,Ds] D^{-1} g
     Var z = ag.bmm_nt(ag.reshape(d1, {B, 1, Ds}), ag.reshape(du_v, {1, 8, Ds})); // [B,1,8]
     Var mc = ag.bmm_nt(ag.reshape(z, {B, 1, 8}), ag.reshape(ag.constant(minv_t), {1, 8, 8})); // [B,1,8]
-    Var du_b = ag.reshape(const_batch_row_broadcast(ag, ag.reshape(du_v, {1, 8 * Ds}), B, 1, 8 * Ds),
+    Var du_b = ag.reshape(row_broadcast_b1(ag, ag.reshape(du_v, {1, 8 * Ds}), B, 8 * Ds),
                           {B, 8, Ds}); // [B,8,Ds], differentiable
     Var corr = ag.reshape(ag.bmm_nn(ag.reshape(mc, {B, 1, 8}), du_b), {B, Ds});
     Var grad_phi = ag.sub(d1, corr);                                        // [B,Ds] exact G^{-1} grad Phi
@@ -443,7 +460,7 @@ static UgdFields ugd_compute_fields(ModelAutograd& ag, const SXPLModel& m, Var x
         return sigmoid_gate ? ag.sigmoid(v) : v;
     };
     Var eps = lowrank_field("w_ugd_eps_a", "w_ugd_eps_b", eps_bias, true);
-    Var omg = lowrank_field("w_ugd_omg_a", "w_ugd_omg_b", nullptr, true);
+    Var omg = lowrank_field("w_ugd_omg_a", "w_ugd_omg_b", "b_ugd_omg", true);
     Var delta = lowrank_field("w_ugd_delta_a", "w_ugd_delta_b", nullptr, false);
     ParamTensor* tp = m.p("ugd_tau");
     Var tau0_v = ag.sigmoid(scalar_param_var(ag, tp, 0));
@@ -761,7 +778,18 @@ static InnerOut build_inner_chunk(
             Tensor dq_bf = ag.alloc_out({4}, DType::BF16).t;
             auto hv = ag.b->to_host_vec<float>(dq_f);
             std::vector<uint16_t> hb(4);
-            for (int k = 0; k < 4; ++k) hb[(size_t)k] = ugd_f2bf(hv.empty() ? 0.0f : hv[(size_t)k]);
+            if (!hv.empty()) {
+                // Project quaternion gradient onto unit-quaternion tangent space: dq -= q*(q·dq).
+                float q[4]; auto qv = ag.b->to_host_vec<uint16_t>(Tensor(qp->w_bf16, DType::BF16, {4}, false));
+                float nq = 0.0f;
+                for (int k = 0; k < 4; ++k) { q[k] = ugd_bf2f(qv[(size_t)k]); nq += q[k] * q[k]; }
+                nq = std::sqrt(std::max(1e-8f, nq));
+                for (int k = 0; k < 4; ++k) q[k] /= nq;
+                float dot = 0.0f; for (int k = 0; k < 4; ++k) dot += q[k] * hv[(size_t)k];
+                for (int k = 0; k < 4; ++k) hb[(size_t)k] = ugd_f2bf(hv[(size_t)k] - q[k] * dot);
+            } else {
+                for (int k = 0; k < 4; ++k) hb[(size_t)k] = 0;
+            }
             ag.b->copy_h2d(dq_bf.ptr, hb.data(), 8);
             sxpl_launch_broadcast_param_bwd((const uint16_t*)dq_bf.ptr, qp->dw_f32, 1, 4, hipStreamDefault);
         });
@@ -870,6 +898,7 @@ static Var const_batch_row_broadcast(ModelAutograd& ag, Var row_bvar, int64_t B,
 }
 static CarmMem carm_write_chunk(ModelAutograd& ag, const SXPLModel& m, Var K_old, Var V_old,
                                 Var v_t, Var ev_msg, float inv_sqrt_dq) {
+    (void)v_t; // write key derives from ev_msg only; all four paths agree
     int64_t B = K_old.t.shape[0], M = K_old.t.shape[1];
     int64_t Dq = K_old.t.shape[2], Ds = V_old.t.shape[2];
     Var msg_mean = ag.scale(mean_seq(ag, ev_msg), 16.0f); // [B,Ds] compensate p_str gating
@@ -1136,6 +1165,18 @@ static Var compute_slp_logits(const SXPLModel& m, ModelAutograd& ag, Var H_prev_
     Var h_slp = run_rat(ag, u_slp, find_rat(m, "rat_slp", c.rat_groups_slp, (int)D_slp, c.rat_den_floor));
     Var h_slp_n = ag.rmsnorm(h_slp, m.p("w_slp_norm"));
     Var q_lm = ag.rmsnorm(ag.linear(h_slp_n, m.p("w_slp_out"), m.p("b_slp_out")), m.p("w_lm_norm"));
+    // Fact-Option direct alignment: r_t (retrieved fact residual) -> LM head query space.
+    // Zero-init w_align_gate => exact legacy q_lm; once trained, gradient flows into
+    // w_emb[fact] and w_emb[option] through the tied head to close the orthogonal gap.
+    static const bool fact_align_on = []() {
+        const char* e = std::getenv("SXPL_FACT_ALIGN"); return !(e && std::atoi(e) == 0);
+    }();
+    if (fact_align_on && m.p("w_align_r") && m.p("w_align_q") && m.p("w_align_gate")) {
+        Var r_proj = ag.linear(ag.reshape(r_t, {B * S, Ds}), m.p("w_align_r"), nullptr); // [B*S,D_tok]
+        Var q_delta = ag.linear(ag.silu(r_proj), m.p("w_align_q"), nullptr);             // [B*S,D_tok]
+        Var agate = ag.silu(param_broadcast_rows(ag, m.p("w_align_gate"), 0, B * S, D_tok));
+        q_lm = ag.add(q_lm, ag.mul(q_delta, agate));
+    }
     static const float logit_scale = []() {
         const char* e = std::getenv("SXPL_LOGIT_SCALE");
         return e ? (float)std::atof(e) : 1.0f;
@@ -1515,6 +1556,12 @@ void SXPLModel::build_params() {
     add_small_p(pool, "w_ugd_lowrank", {8, Ds}, "ugd"); // low-rank U for G=D+UU^T
     add_small_p(pool, "ugd_tau", {3}, "ugd"); // L0/L1/L2 retention scales
     add_vec_p(pool, "w_ugd_versor", 4, "ugd"); // U6 Versor quaternion (init [1,0,0,0] = identity)
+    // Fact-Option direct alignment path: projects the retrieved fact residual r_t into the
+    // LM head query space so fact-conditioned direction can align with option embeddings.
+    // Zero-init gate keeps legacy checkpoints bitwise until trained.
+    add_mat_p(pool, "w_align_r", (int)c.token_width, (int)c.state_width, 4, "align");
+    add_mat_p(pool, "w_align_q", (int)c.token_width, (int)c.token_width, 4, "align");
+    add_vec_p(pool, "w_align_gate", (int)c.token_width, "align");
 
     P_.clear();
     for (auto* p : pool.params()) P_[p->name] = p;
@@ -2748,18 +2795,30 @@ void SXPLModel::infer_chunk(const Tensor& ids_in_BS, Tensor& H_io, Tensor& pos_i
 
     // Event Encoder + inner chunk must see all S events (attn_ns softmax spans S tokens).
     EventOut ev = encode_chunk_events(*this, ag, ids_in_BS.view({B, S}));
-    Tensor act_buf = scratch_arena.alloc_shape({B, c.active_nodes}, DType::I32);
-    Tensor F_zero;
-    if (!has_F) {
-        F_zero = scratch_arena.alloc_shape({B, N, Ds}, DType::BF16);
-        b->fill(F_zero, 0.0f);
+    // Incremental decode fast path: build_inner_chunk's outputs are consumed ONLY through
+    // w_edge_out / nbr_idx_out (diagnostic probes); H/pos/z/F/act are passed by reference and
+    // never mutated inside. When both outs are unused (all decode/eval paths), skipping it is
+    // strictly bitwise equivalent and removes the single heaviest redundant per-token recompute.
+    // commit_state=true (chunk commit) still requires iout to advance H/pos/z/F/act.
+    static const bool inc_decode = []() {
+        const char* e = std::getenv("SXPL_INC_DECODE"); return !(e && std::atoi(e) == 0);
+    }();
+    InnerOut iout{};
+    Tensor act_buf;
+    if (!inc_decode || commit_state || (w_edge_out && w_edge_out->valid()) || (nbr_idx_out && nbr_idx_out->valid())) {
+        act_buf = scratch_arena.alloc_shape({B, c.active_nodes}, DType::I32);
+        Tensor F_zero;
+        if (!has_F) {
+            F_zero = scratch_arena.alloc_shape({B, N, Ds}, DType::BF16);
+            b->fill(F_zero, 0.0f);
+        }
+        Tensor F_in = has_F ? F_io.view({B, N, Ds}) : F_zero;
+        iout = build_inner_chunk(*this, iag, H_io.view({B, N, Ds}), pos_io.view({B, N, 3}), z_io.view({B, N, 4}), F_in,
+                                          ev.ev_msg.t.view({B, S, Ds}), act_buf, cand_s_t, cand_x_t, scratch_arena, oasp_enabled_cfg, false,
+                                          nullptr, Tensor(), nullptr, nbr_idx_override);
+        if (w_edge_out) b->copy_d2d(w_edge_out->ptr, iout.w_edge.ptr, w_edge_out->nbytes());
+        if (nbr_idx_out) b->copy_d2d(nbr_idx_out->ptr, iout.nbr_idx.ptr, nbr_idx_out->nbytes());
     }
-    Tensor F_in = has_F ? F_io.view({B, N, Ds}) : F_zero;
-    InnerOut iout = build_inner_chunk(*this, iag, H_io.view({B, N, Ds}), pos_io.view({B, N, 3}), z_io.view({B, N, 4}), F_in,
-                                      ev.ev_msg.t.view({B, S, Ds}), act_buf, cand_s_t, cand_x_t, scratch_arena, oasp_enabled_cfg, false,
-                                      nullptr, Tensor(), nullptr, nbr_idx_override);
-    if (w_edge_out) b->copy_d2d(w_edge_out->ptr, iout.w_edge.ptr, w_edge_out->nbytes());
-    if (nbr_idx_out) b->copy_d2d(nbr_idx_out->ptr, iout.nbr_idx.ptr, nbr_idx_out->nbytes());
     Var v_att = event_readout(*this, ag, ev.v_t);
     Var v_slp = v_att;
     Var ev_msg_slp = ev.ev_msg.t.view({B, S, Ds});
