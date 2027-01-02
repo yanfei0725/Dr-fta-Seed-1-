@@ -2,10 +2,13 @@
 
 ## 1. 冻结权重
 
-- `runs/frozen/fcrd_p4_accepted.sxw`（副本自 `runs/fcrd_oracle1000.sxw`）
-- SHA256：`188b910a6b2edcdd774a3a2bd99d8309af9c06187c4a6231ca160bce5720852b`
-- 基线 `runs/smoke_model.sxw` SHA256：`47427f8536b329c2c91bd7b0765c929bb9bc2b7c94ca26a55f9f8220fa1fb714`
-- 后续所有实验从冻结副本出发，不覆盖原文件。
+- **当前冻结（新）**：`runs/frozen/fcrd_transfer300_accepted.sxw`（迁移后 300 步权重）
+  - SHA256：`06f53eace6929bb96b627a0580c443e8134cf9425a77b16424dd7487000eef02`
+  - 复验：164 参数 checksum OK；`fcrd_test` 自主检索 sens 300/300、inv 300/300；`carm_cons` 15/15/15；DRAFTA-200 A/B 39/100、39/100。
+- **历史冻结（归档）**：`runs/frozen/archive/fcrd_p4_accepted.sxw`（副本自 `runs/fcrd_oracle1000.sxw`）
+  - SHA256：`188b910a6b2edcdd774a3a2bd99d8309af9c06187c4a6231ca160bce5720852b`
+- 原始干净基线 `runs/smoke_model.sxw` SHA256：`47427f8536b329c2c91bd7b0765c929bb9bc2b7c94ca26a55f9f8220fa1fb714`
+- 后续所有实验从当前冻结副本出发，不覆盖原文件。
 
 ## 2. 跨格式迁移评估器修复（两处真实 bug）
 
