@@ -166,15 +166,20 @@ struct ConsRow {
 static std::vector<ConsRow> load_cons(const std::string& path) {
     std::vector<ConsRow> out;
     std::ifstream f(path); std::string line;
-    auto find_arr = [](const std::string& s, const char* key, size_t from) {
-        size_t q = s.find(key, from);
-        if (q == std::string::npos) return std::string::npos;
-        q += std::strlen(key); while (q < s.size() && (s[q] == ':' || s[q] == ' ')) ++q;
-        return q;
+    auto arr_of = [](const std::string& s, const char* key) {
+        size_t q = s.find(key);
+        if (q == std::string::npos) return std::vector<int32_t>{};
+        q += std::strlen(key);
+        while (q < s.size() && (s[q] == ':' || s[q] == ' ')) ++q;
+        size_t e = s.find(']', q);
+        return ::get_arr(s, q, e == std::string::npos ? s.size() : e);
     };
     auto get_int = [](const std::string& s, const char* key) {
         size_t q = s.find(key);
-        return q == std::string::npos ? 0 : std::atoi(s.c_str() + q + std::strlen(key));
+        if (q == std::string::npos) return 0;
+        q += std::strlen(key);
+        while (q < s.size() && (s[q] == ':' || s[q] == '"' || s[q] == ' ')) ++q;
+        return std::atoi(s.c_str() + q);
     };
     while (std::getline(f, line)) {
         if (line.find('{') == std::string::npos) continue;
@@ -183,34 +188,43 @@ static std::vector<ConsRow> load_cons(const std::string& path) {
         r.a1_pos = get_int(line, "\"a1_pos\"");
         r.b_pos = get_int(line, "\"b_pos\"");
         r.b1_pos = get_int(line, "\"b1_pos\"");
-        r.a0 = ::get_arr(line, find_arr(line, "\"a_ids\"", 0), line.size());
-        r.a1 = ::get_arr(line, find_arr(line, "\"a1_ids\"", 0), line.size());
-        r.b0 = ::get_arr(line, find_arr(line, "\"b_ids\"", 0), line.size());
-        r.b1 = ::get_arr(line, find_arr(line, "\"b1_ids\"", 0), line.size());
-        r.ans_a = ::get_arr(line, find_arr(line, "\"ans_a\"", 0), line.size());
-        r.ans_b = ::get_arr(line, find_arr(line, "\"ans_b\"", 0), line.size());
+        r.a0 = arr_of(line, "\"a_ids\"");
+        r.a1 = arr_of(line, "\"a1_ids\"");
+        r.b0 = arr_of(line, "\"b_ids\"");
+        r.b1 = arr_of(line, "\"b1_ids\"");
+        r.ans_a = arr_of(line, "\"ans_a\"");
+        r.ans_b = arr_of(line, "\"ans_b\"");
+        // carm_cons stores null in ans_a/ans_b and left-pads sequences with <mask>,
+        // so the gold answer is at ans_pos (NOT the last element). Recover it.
+        if (r.ans_a.empty() && r.ans_pos >= 0 && r.ans_pos < (int)r.a0.size())
+            r.ans_a = {r.a0[(size_t)r.ans_pos]};
+        if (r.ans_b.empty() && r.b_pos >= 0 && r.b_pos < (int)r.b0.size())
+            r.ans_b = {r.b0[(size_t)r.b_pos]};
         if (!r.a0.empty() && !r.a1.empty() && !r.b0.empty() && !r.b1.empty()) out.push_back(std::move(r));
     }
     return out;
 }
 static void evaluate_cons(NativeGenerator& gen, Backend* b, SXPLModel& sx, const std::vector<ConsRow>& rows) {
+    // carm_cons semantics: a/a1 = same fact (Beijing) with two question phrasings;
+    // b/b1 = counterfactual fact (Shanghai) with the same two phrasings.
+    //   invariance A: top1(a)==ans(a) && top1(a1)==ans(a1)   [same fact -> same answer]
+    //   invariance B: top1(b)==ans(b) && top1(b1)==ans(b1)
+    //   equivariance: top1(a)==ans(a) && top1(b)==ans(b)      [fact changed -> answer changed]
     int inv_a = 0, inv_b = 0, eq = 0, n = (int)rows.size();
-    auto prob = [](const std::vector<float>& lg, const std::vector<int32_t>& a, const std::vector<int32_t>& bb) {
-        double mx = -1e30; for (float v : lg) mx = std::max(mx, (double)v);
-        double z = 0, sa = 0, sb = 0;
-        for (float v : lg) z += std::exp((double)v - mx);
-        for (int32_t id : a) sa += std::exp((double)lg[id] - mx);
-        for (int32_t id : bb) sb += std::exp((double)lg[id] - mx);
-        return std::make_pair(sa / z, sb / z);
+    auto top1 = [](const std::vector<float>& lg) {
+        int best = 0; for (int i = 1; i < (int)lg.size(); ++i) if (lg[i] > lg[best]) best = i; return best;
     };
     for (const auto& r : rows) {
-        auto p0 = prob(logits_after_prefix(gen, b, sx, r.a0, r.ans_pos), r.ans_a, r.ans_b);
-        auto p1 = prob(logits_after_prefix(gen, b, sx, r.a1, r.a1_pos), r.ans_a, r.ans_b);
-        auto q0 = prob(logits_after_prefix(gen, b, sx, r.b0, r.b_pos), r.ans_a, r.ans_b);
-        auto q1 = prob(logits_after_prefix(gen, b, sx, r.b1, r.b1_pos), r.ans_a, r.ans_b);
-        inv_a += (p0.first > p0.second && p1.first > p1.second);
-        inv_b += (q0.second > q0.first && q1.second > q1.first);
-        eq += (p0.first > p0.second && q0.second > q0.first);
+        int ta = top1(logits_after_prefix(gen, b, sx, r.a0, r.ans_pos));
+        int ta1 = top1(logits_after_prefix(gen, b, sx, r.a1, r.a1_pos));
+        int tb = top1(logits_after_prefix(gen, b, sx, r.b0, r.b_pos));
+        int tb1 = top1(logits_after_prefix(gen, b, sx, r.b1, r.b1_pos));
+        int ga = r.ans_a.empty() ? -1 : r.ans_a[0];
+        int gb = r.ans_b.empty() ? -1 : r.ans_b[0];
+        if (&r == &rows[0]) printf("[cons-dbg] top1 a=%d a1=%d b=%d b1=%d | gold a=%d b=%d\n", ta, ta1, tb, tb1, ga, gb);
+        inv_a += (ta == ga && ta1 == ga);
+        inv_b += (tb == gb && tb1 == gb);
+        eq += (ta == ga && tb == gb && ga != gb);
     }
     printf("[cons] n=%d invariance A=%d/%d B=%d/%d | equivariance=%d/%d\n",
            n, inv_a, n, inv_b, n, eq, n);

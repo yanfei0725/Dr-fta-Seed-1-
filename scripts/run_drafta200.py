@@ -25,10 +25,12 @@ def build_prompt(q):
 
 
 def extract_letter(raw):
-    """首个独立选项字母；合规 = 去空白后恰为 A/B/C/D。"""
+    """首个独立选项字母；合规 = 单字母或同一字母重复（模型未在首字符后发 <end>）。"""
     s = (raw or "").strip()
     if s in ("A", "B", "C", "D"):
         return s, True
+    if s and len(set(s)) == 1 and s[0] in ("A", "B", "C", "D"):
+        return s[0], True
     m = re.search(r"(?<![A-Za-z])[ABCD](?![A-Za-z])", s)
     return (m.group(0) if m else ""), False
 
