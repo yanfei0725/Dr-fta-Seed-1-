@@ -459,5 +459,10 @@ int main(int argc, char** argv) {
             evaluate(gen, b, sx, hold, ("step" + std::to_string(st)).c_str());
         }
     }
+    std::string save_p = args.gs("save");
+    if (!save_p.empty()) {
+        save_sxw(save_p, b, sx.pool, sx.cfg, (uint64_t)steps);
+        printf("[r8] saved=%s steps=%d\n", save_p.c_str(), steps); fflush(stdout);
+    }
     return 0;
 }

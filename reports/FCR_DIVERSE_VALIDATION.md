@@ -46,7 +46,22 @@ Cram Less 审计（`reports/FCR_DATA_AUDIT.md`）发现原 `fcr_train.jsonl` 150
 2. **数据多样性是必要条件，步数也是**：971 绑定需 ~600 步收敛，之后 sens 99.0%、inv 92.7%，远优于旧数据 46 绑定的 93.3%/52.6%。
 3. **剩余缺口**：inv 99.0%（297/300，距 ≥99% 差 1 组）；非 Oracle 自主检索未测；长距离 chunk 仍需单独处理；test 集（Tor 实体族）独立验收未跑。
 
-## 6. 产物
+## 6. 独立验收（P4）
+
+从干净基线重训 1000 步并保存 `runs/fcrd_oracle1000.sxw`（`r8_multichunk_eval` 新增 `save=` 参数）。训练末：sens 300/300 = 100%，**inv 299/300 = 99.7%**（过 ≥99% 门槛）。
+
+| 评估集 | 模式 | sens | inv | 结论 |
+|---|---|---:|---:|---|
+| `fcrd_val`（Qin/Hao/Moe/Sel） | 自主检索（无 Oracle） | **300/300 = 100%** | **300/300 = 100%** | 与 Oracle 同分 |
+| `fcrd_test`（Tor，完全未见） | Oracle | **300/300 = 100%** | **300/300 = 100%** | 过 §8 全部门槛 |
+| `fcrd_test`（Tor，完全未见） | 自主检索（无 Oracle） | **300/300 = 100%** | **300/300 = 100%** | 检索与决策均达标，不靠 Oracle |
+| 旧 `fcr_val`（Ven/Sel） | 自主检索 | 285/330 = 86.4% | **270/270 = 100%** | 不变性满分迁移，正例略降 |
+| `carm_cons.jsonl`（15 组） | — | invariance A=15/15, B=0/15 | equivariance=0/15 | 旧格式分布不匹配，未迁移 |
+
+Oracle 与自主检索同分，证明事实来自 CARM/DFR 自主检索而非 Oracle 注入。
+
+## 7. 产物
 
 - `scripts/make_fcr_diverse.py`、`data/fcrd_{train,val,test}.jsonl`、`data/fcrd_manifest.json`
-- `runs/fcrd_exp_{diverse200,diverse_short,diverse600,diverse1000}.log`
+- `runs/fcrd_oracle1000.sxw`（可回滚 checkpoint）、`runs/fcrd_exp_{diverse200,diverse_short,diverse600,diverse1000,oracle1000_saved}.log`
+- `tools/pos_audit/r8_multichunk_eval.cpp`：`save=` 参数
