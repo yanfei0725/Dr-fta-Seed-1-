@@ -24,6 +24,7 @@ struct LossWeights {
     float cfd = 0.0f;    // E4 counterfactual dependency margin loss (enabled only on CFD batch)
     float sens = 0.0f;   // R2-CSMPS: answer-position SLP readout sensitivity floor (only with cfd_slots)
     float fact_align = 0.0f; // Fact-Option direct pairwise contrastive alignment (A/B answer rows)
+    float dfr_fact = 0.0f;   // SXPL-DFR L_fact: retrieval CE over context-fact candidate scores
 };
 
 // Stage schedules from doc (LM, AST, cons, recover, stable)
@@ -47,6 +48,7 @@ struct StepInputs {
     int cfd_slot = -1;                // token slot within that chunk
     Tensor cfd_slots;                 // R2-CSMPS: per-pair answer slots [cfd_pairs] I32 (overrides cfd_slot when valid)
     Tensor dfr_oracle_ids;            // SXPL-DFR: [n_chunks*B*S] I32 gold fact token ids (-1 = no oracle at that slot)
+    Tensor dfr_fact_slots;            // SXPL-DFR L_fact: [B] I32 index of gold fact within the context candidate list
 };
 
 struct StepOutput {
@@ -98,6 +100,15 @@ public:
     void* carm_K = nullptr;        // [B, carm_M, d_slp_q] BF16
     void* carm_V = nullptr;        // [B, carm_M, state_width] BF16
     int carm_B = 0, carm_M = 64;
+    // SXPL-DFR explicit fact-record fields + tiered storage:
+    // E = Entity/Relation address, Src = provenance chunk id; cold_* are host-side tier-2
+    // mirrors for older slots (GPU hot tier stays resident for fast Top-K retrieval).
+    void* carm_E = nullptr;        // [B, carm_M, d_slp_q] BF16 (Entity+Relation address)
+    void* carm_Src = nullptr;      // [B, carm_M, 1] BF16 (source chunk provenance)
+    std::vector<float> carm_K_cold, carm_V_cold, carm_E_cold, carm_Src_cold;
+    int carm_hot_slots = 16, carm_source_chunk = 0;
+    void carm_tier_archive();      // copy hot-tier tail to host tier-2 mirror
+    void carm_tier_promote(int slot); // bring one tier-2 slot back into GPU hot tier
     void init_carm_memory(int B);
     void reset_carm_memory();
     void release_carm_memory();
@@ -169,7 +180,7 @@ public:
     void infer_chunk(const Tensor& ids_in_BS, Tensor& H_io, Tensor& pos_io, Tensor& z_io, Tensor& act_idx_io, Tensor& F_io,
                      Tensor& logits_out, Arena& scratch_arena, bool commit_state = true,
                      Tensor nbr_idx_override = Tensor(), Tensor* w_edge_out = nullptr, Tensor* nbr_idx_out = nullptr,
-                     int active_len = 0);
+                     int active_len = 0, Tensor oracle_ids = Tensor());
 
     // Write JSON visualization snapshot of manifold geometry, AGE states, AST G/S/X edges and OASP groups
     void save_manifold_snapshot_json(const StepInputs& in, const std::string& json_path);

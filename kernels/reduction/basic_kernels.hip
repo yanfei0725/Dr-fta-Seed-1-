@@ -1617,4 +1617,54 @@ void sxpl_launch_dfr_option_bwd(const uint16_t* dout, uint16_t* df4,
     int blocks = (int)((M + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
     k_dfr_option_bwd<<<blocks, TPB, 0, st>>>(dout, df4, M, V, o0, o1, o2, o3);
 }
+// SXPL-DFR context-fact candidate branch: scatter fact-option compatibility increments
+// onto the tokens that actually appear in the context (the answer vocabulary for open
+// factual QA), complementing the A/B/C/D option branch used for MCQ.
+__global__ void k_dfr_ctx_add_fwd(const uint16_t* __restrict__ logits,
+                                  const uint16_t* __restrict__ fctx,
+                                  const int32_t* __restrict__ ctx_ids,
+                                  uint16_t* __restrict__ out,
+                                  int B, int S_q, int V, int S_ids) {
+    int64_t i = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    int64_t stride = (int64_t)gridDim.x * blockDim.x;
+    for (; i < (int64_t)B * S_q * V; i += stride) {
+        int b = (int)(i / ((int64_t)S_q * V));
+        int64_t rem = i % ((int64_t)S_q * V);
+        int j = (int)(rem / V), c = (int)(rem % V);
+        float v = bf2f(logits[i]);
+        const int32_t* ids = ctx_ids + (int64_t)b * S_ids;
+        for (int k = 0; k < S_ids; ++k) {
+            if (ids[k] == c) { v += bf2f(fctx[((int64_t)b * S_q + j) * S_ids + k]); }
+        }
+        out[i] = f2bf(v);
+    }
+}
+__global__ void k_dfr_ctx_bwd(const uint16_t* __restrict__ dout,
+                              const int32_t* __restrict__ ctx_ids,
+                              uint16_t* __restrict__ dfctx,
+                              int B, int S_q, int V, int S_ids) {
+    int64_t i = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    int64_t total = (int64_t)B * S_q * S_ids;
+    for (; i < total; i += (int64_t)gridDim.x * blockDim.x) {
+        int b = (int)(i / ((int64_t)S_q * S_ids));
+        int64_t rem = i % ((int64_t)S_q * S_ids);
+        int j = (int)(rem / S_ids), k = (int)(rem % S_ids);
+        int32_t tok = ctx_ids[(int64_t)b * S_ids + k];
+        dfctx[i] = (tok >= 0 && tok < V) ? dout[((int64_t)b * S_q + j) * V + tok] : 0;
+    }
+}
+void sxpl_launch_dfr_ctx_add(const uint16_t* logits, const uint16_t* fctx, const int32_t* ctx_ids,
+                             uint16_t* out, int B, int S_q, int V, int S_ids, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int64_t n = (int64_t)B * S_q * V;
+    int blocks = (int)min((int64_t)4096, (n + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_dfr_ctx_add_fwd<<<blocks, TPB, 0, st>>>(logits, fctx, ctx_ids, out, B, S_q, V, S_ids);
+}
+void sxpl_launch_dfr_ctx_bwd(const uint16_t* dout, const int32_t* ctx_ids, uint16_t* dfctx,
+                             int B, int S_q, int V, int S_ids, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int64_t n = (int64_t)B * S_q * S_ids;
+    int blocks = (int)min((int64_t)4096, (n + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_dfr_ctx_bwd<<<blocks, TPB, 0, st>>>(dout, ctx_ids, dfctx, B, S_q, V, S_ids);
+}
 } // extern "C"

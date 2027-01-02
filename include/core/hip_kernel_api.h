@@ -232,5 +232,9 @@ void sxpl_launch_dfr_option_add(const uint16_t* logits, const uint16_t* f4, uint
                                 int64_t M, int V, int o0, int o1, int o2, int o3, hipStream_t st);
 void sxpl_launch_dfr_option_bwd(const uint16_t* dout, uint16_t* df4,
                                 int64_t M, int V, int o0, int o1, int o2, int o3, hipStream_t st);
+void sxpl_launch_dfr_ctx_add(const uint16_t* logits, const uint16_t* fctx, const int32_t* ctx_ids,
+                             uint16_t* out, int B, int S_q, int V, int S_ids, hipStream_t st);
+void sxpl_launch_dfr_ctx_bwd(const uint16_t* dout, const int32_t* ctx_ids, uint16_t* dfctx,
+                             int B, int S_q, int V, int S_ids, hipStream_t st);
 
 } // extern "C"

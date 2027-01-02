@@ -366,3 +366,37 @@ UGD 训练在 step10 确定性 NaN，定位并修掉 5 处实现缺陷，全部�
 5. **分层事实存储（GPU 活跃 + 按需读取）**：未实现。
 
 **判断**：DFR 已把事实到答案的决策路径从长链路缩成单算子，且证明可稳定训练；但要达到方案 §8 的验收门槛，下一步必须先打通 Oracle 推理评估，定位失败在决策器还是检索，再按结论改，不要盲目加大训练。
+
+---
+
+## 10. SXPL-DFR 缺口补齐 + Oracle 推理评估 + A/B/C/D 结构对照（2027-01-02 19:40–20:00）
+
+### 10.1 补齐的四项缺口
+
+1. **Oracle 推理评估通道**：`SXPLModel::infer_chunk` 新增 `oracle_ids`；`NativeGenerator` 新增 `dfr_oracle_fact_id` 与 `d_oracle_ids` 设备缓冲，在 `infer_last_logits_device` 把正确事实 token 直接注入 DFR 决策算子。Oracle 模式下 `qf` 使用固定 `<ans>` 查询嵌入，避免答案 token 从 `v_t_c` 泄漏；`r8_multichunk_eval` 的 `evaluate()` 按 A/B 序列分别设 gold fact。
+2. **独立 `L_fact` 检索 CE**：`LossWeights::dfr_fact`、`StepInputs::dfr_fact_slots`；`dfr_direct_logits` 暴露未乘门控的上下文候选兼容分数 `f_ctx [B,S_q,S_ids]`，`train_step` 用 `ce_push_node` 对其做 CE（正确事实在上下文候选中得分最高）。`r8_multichunk_eval` 自动抽取 gold fact 在上下文中的首次出现位置作 target。
+3. **`L_cons` 条件一致性**：新增 `scripts/make_carm_cons_data.py` 生成 `data/carm_cons.jsonl`（15 组 × 4 序列 = 60 条，覆盖等价表述不变与事实变化必变）；`r8_multichunk_eval` 新增 `cons=<path>` 与 `evaluate_cons()` 输出 invariance A/B 与 equivariance 指标；训练侧 4 行 gold CE 与 CF 监督同时覆盖两类约束。
+4. **Entity/Relation/Source 显式事实字段与分层存储**：`SXPLModel` 新增 `carm_E [B,64,D_q]`（Entity/Relation 地址）、`carm_Src [B,64,1]`（来源 chunk），以及 host 侧二级冷层镜像 `carm_K_cold / carm_V_cold / carm_E_cold / carm_Src_cold`；`carm_tier_archive()` 与 `carm_tier_promote(slot)` 实现热层 GPU / 冷层按需换入；`w_dfr_ers_gate [4]` 零初始化门控把 E/R/S 元数据接入 DFR 评分（默认逐位保真）。总参数 **50,201,974（50.20M）**。
+
+### 10.2 训练侧其他真实缺陷修复
+
+- **CF 配对方向错配**：`r8_multichunk_eval` 原先按 `p%2` 交替 A/B 方向，而 `pair_cf_sens_loss` 要求 `row p` 与 `row p+P` 固定 A/B 顺序，导致一半 pair 的 margin 符号相反。已统一为固定方向。
+- **CF 监督只覆盖 chunk 1**：原先 `align_pool` 只取 `ans_pos/S == 1` 的 4 组，而评测覆盖 chunk 0/1/3/7。已改为按 `ans_pos/S` 分组，每步随机抽一个距离，覆盖全部 L0/L1/L3/L7。
+- **DFR 答案候选集错配**：原 A/B/C/D 四列只适用于 MCQ 字母选项；开放事实问答答案是上下文词（北京/上海、17/29）。新增上下文候选评分分支与 `sxpl_launch_dfr_ctx_add/bwd` 融合 kernel，与 MCQ 支路共享 `F_θ`，零新增大参数。
+- **DFR 训练缩放**：`0.05 → 0.5`，解决门控初始梯度过弱。
+
+### 10.3 A/B/C/D 结构对照（100 步，lr=0.003，`SXPL_FACT_ALIGN_TRAIN=1`，16 组 holdout）
+
+| 组 | 配置 | step0 flip | step100 flip | invariance A/B (15 组) | equivariance |
+|---|---|---|---|---|---|
+| A | 当前 DRAFTA (`SXPL_DFR=0`) | 0/16 | 0/16 | 15/15, 0/15 | 0/15 |
+| B | 旧架构 + Oracle (`DFR=0, ORACLE=1`) | 0/16 | 0/16 | 15/15, 0/15 | 0/15 |
+| C | DFR + Oracle (`DFR=1, ORACLE=1`) | 0/16 | 0/16 | 15/15, 0/15 | 0/15 |
+| D | 完整 DFR 自主 (`DFR=1, ORACLE=0`) | 0/16 | **1/16** (entity_L1) | 15/15, 0/15 | 0/15 |
+
+**定位结论**：Oracle 未优于自主检索，说明当前瓶颈**不是检索**，而是决策器的方向偏置与泛化（invariance B=0/15、equivariance=0/15，模型强偏向 ans_a，16 组训练样本远不足以泛化）。按方案 §8 门槛，Oracle flip 远低于 95%，**不满足进入完整重训的条件**。下一步应扩大 paraphrase/反事实训练数据规模并修正答案顺序偏置，而不是继续堆架构或盲目加大训练。
+
+### 10.4 验证
+
+- `n1_sxw_test` ALL PASS（参数覆盖 164）、`n7_n9_test` ALL PASS、`test_model_gates` Smoke Done（退出码 0）。
+- 100 步训练全四组零 NaN；`w_dfr_*` / `rat_dfr_*` 梯度有限非零。

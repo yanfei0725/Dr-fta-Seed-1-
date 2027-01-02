@@ -94,9 +94,15 @@ static void evaluate(NativeGenerator& gen, Backend* b, SXPLModel& sx, const std:
                      const std::string& label) {
     int flip = 0, both_prior = 0, ok_a = 0, ok_b = 0;
     std::map<std::string, std::pair<int,int>> by_grp;
+    static const bool dfr_oracle = []() {
+        const char* e = std::getenv("SXPL_DFR_ORACLE"); return e && std::atoi(e) != 0;
+    }();
     for (auto& p : ps) {
+        gen.dfr_oracle_fact_id = (dfr_oracle && !p.ans_a.empty()) ? p.ans_a[0] : -1;
         auto la = logits_after_prefix(gen, b, sx, p.a, p.ans_pos);
+        gen.dfr_oracle_fact_id = (dfr_oracle && !p.ans_b.empty()) ? p.ans_b[0] : -1;
         auto lb = logits_after_prefix(gen, b, sx, p.b, p.ans_pos);
+        gen.dfr_oracle_fact_id = -1;
         auto prob = [](const std::vector<float>& lg, const std::vector<int32_t>& ans) {
             double mx = -1e30; for (float v : lg) mx = std::max(mx, (double)v);
             double z = 0, s = 0;
@@ -115,6 +121,67 @@ static void evaluate(NativeGenerator& gen, Backend* b, SXPLModel& sx, const std:
            label.c_str(), ps.size(), flip, ps.size() ? (double)flip / ps.size() : 0.0, ok_a, ok_b, both_prior);
     for (auto& kv : by_grp) printf(" %s=%d/%d", kv.first.c_str(), kv.second.second, kv.second.first);
     printf("\n"); fflush(stdout);
+}
+
+// SXPL-DFR L_cons evaluation: conditional invariance (equivalent wording => same answer)
+// and equivariance (changed fact => changed answer) on carm_cons.jsonl.
+struct ConsRow {
+    std::vector<int32_t> a0, a1, b0, b1;
+    int ans_pos = 0, a1_pos = 0, b_pos = 0, b1_pos = 0;
+    std::vector<int32_t> ans_a, ans_b;
+};
+static std::vector<ConsRow> load_cons(const std::string& path) {
+    std::vector<ConsRow> out;
+    std::ifstream f(path); std::string line;
+    auto find_arr = [](const std::string& s, const char* key, size_t from) {
+        size_t q = s.find(key, from);
+        if (q == std::string::npos) return std::string::npos;
+        q += std::strlen(key); while (q < s.size() && (s[q] == ':' || s[q] == ' ')) ++q;
+        return q;
+    };
+    auto get_int = [](const std::string& s, const char* key) {
+        size_t q = s.find(key);
+        return q == std::string::npos ? 0 : std::atoi(s.c_str() + q + std::strlen(key));
+    };
+    while (std::getline(f, line)) {
+        if (line.find('{') == std::string::npos) continue;
+        ConsRow r;
+        r.ans_pos = get_int(line, "\"ans_pos\"");
+        r.a1_pos = get_int(line, "\"a1_pos\"");
+        r.b_pos = get_int(line, "\"b_pos\"");
+        r.b1_pos = get_int(line, "\"b1_pos\"");
+        r.a0 = ::get_arr(line, find_arr(line, "\"a_ids\"", 0), line.size());
+        r.a1 = ::get_arr(line, find_arr(line, "\"a1_ids\"", 0), line.size());
+        r.b0 = ::get_arr(line, find_arr(line, "\"b_ids\"", 0), line.size());
+        r.b1 = ::get_arr(line, find_arr(line, "\"b1_ids\"", 0), line.size());
+        r.ans_a = ::get_arr(line, find_arr(line, "\"ans_a\"", 0), line.size());
+        r.ans_b = ::get_arr(line, find_arr(line, "\"ans_b\"", 0), line.size());
+        if (!r.a0.empty() && !r.a1.empty() && !r.b0.empty() && !r.b1.empty()) out.push_back(std::move(r));
+    }
+    return out;
+}
+static void evaluate_cons(NativeGenerator& gen, Backend* b, SXPLModel& sx, const std::vector<ConsRow>& rows) {
+    int inv_a = 0, inv_b = 0, eq = 0, n = (int)rows.size();
+    auto prob = [](const std::vector<float>& lg, const std::vector<int32_t>& a, const std::vector<int32_t>& bb) {
+        double mx = -1e30; for (float v : lg) mx = std::max(mx, (double)v);
+        double z = 0, sa = 0, sb = 0;
+        for (float v : lg) z += std::exp((double)v - mx);
+        for (int32_t id : a) sa += std::exp((double)lg[id] - mx);
+        for (int32_t id : bb) sb += std::exp((double)lg[id] - mx);
+        return std::make_pair(sa / z, sb / z);
+    };
+    for (const auto& r : rows) {
+        auto p0 = prob(logits_after_prefix(gen, b, sx, r.a0, r.ans_pos), r.ans_a, r.ans_b);
+        auto p1 = prob(logits_after_prefix(gen, b, sx, r.a1, r.a1_pos), r.ans_a, r.ans_b);
+        auto q0 = prob(logits_after_prefix(gen, b, sx, r.b0, r.b_pos), r.ans_a, r.ans_b);
+        auto q1 = prob(logits_after_prefix(gen, b, sx, r.b1, r.b1_pos), r.ans_a, r.ans_b);
+        inv_a += (p0.first > p0.second && p1.first > p1.second);
+        inv_b += (q0.second > q0.first && q1.second > q1.first);
+        eq += (p0.first > p0.second && q0.second > q0.first);
+    }
+    printf("[cons] n=%d invariance A=%d/%d B=%d/%d | equivariance=%d/%d\n",
+           n, inv_a, n, inv_b, n, eq, n);
+    fflush(stdout);
 }
 
 int main(int argc, char** argv) {
@@ -141,6 +208,8 @@ int main(int argc, char** argv) {
     BlapoOptimizer opt; build_blapo_for_pool(opt, sx.pool, 0);
     NativeGenerator gen; gen.init(b, sx);
     evaluate(gen, b, sx, hold, "step0");
+    std::string cons_p = args.gs("cons");
+    if (!cons_p.empty()) evaluate_cons(gen, b, sx, load_cons(cons_p));
 
     if (steps <= 0) return 0;
     const int S = cfg.chunk_size, V = cfg.vocab, B = 8, P = 4;
@@ -153,11 +222,12 @@ int main(int argc, char** argv) {
     printf("[r8] max_len=%d max_chunks=%d\n", max_len, max_c);
     // Fact-Option direct alignment: sample A/B pairs whose answer slot falls in the same
     // chunk so pair_cf_sens_loss can apply per-pair contrastive margin on the answer position.
-    const int align_chunk = 1;
-    std::vector<const Pair*> align_pool;
-    for (const auto& p : train) if (p.ans_pos / S == align_chunk) align_pool.push_back(&p);
-    const bool align_on = std::getenv("SXPL_FACT_ALIGN_TRAIN") != nullptr && !align_pool.empty();
-    printf("[r8] align_train=%d align_pool=%zu align_chunk=%d\n", (int)align_on, align_pool.size(), align_chunk);
+    // Group training pairs by answer chunk so CF supervision covers all fact-to-answer
+    // distances (L0/L1/L3/L7) instead of only chunk 1.
+    std::map<int, std::vector<const Pair*>> align_by_chunk;
+    for (const auto& p : train) align_by_chunk[p.ans_pos / S].push_back(&p);
+    const bool align_on = std::getenv("SXPL_FACT_ALIGN_TRAIN") != nullptr && !align_by_chunk.empty();
+    printf("[r8] align_train=%d align_chunks=%zu\n", (int)align_on, align_by_chunk.size());
 
     for (int st = 1; st <= steps; ++st) {
         sx.pool.zero_grads(b);
@@ -165,13 +235,23 @@ int main(int argc, char** argv) {
         std::vector<std::vector<int32_t>> rows(B, std::vector<int32_t>(max_c * S, 1));
         std::vector<int32_t> ans_slot(B, 0), gold(B, 0);
         std::vector<int32_t> pair_slots(P, -1);
+        int align_chunk = 1;
+        if (align_on) {
+            auto it = align_by_chunk.begin();
+            std::advance(it, (int)(rng() % align_by_chunk.size()));
+            align_chunk = it->first;
+        }
         for (int p = 0; p < P; ++p) {
-            const auto& pr = align_on ? *align_pool[rng() % align_pool.size()] : train[rng() % train.size()];
+            const auto& pr = align_on
+                ? *align_by_chunk[align_chunk][rng() % align_by_chunk[align_chunk].size()]
+                : train[rng() % train.size()];
             if (p < P && align_on) pair_slots[p] = pr.ans_pos % S;
-            const auto& seq_a = (p % 2 == 0) ? pr.a : pr.b;
-            const auto& seq_b = (p % 2 == 0) ? pr.b : pr.a;
-            const auto& ga = (p % 2 == 0) ? pr.ans_a : pr.ans_b;
-            const auto& gb = (p % 2 == 0) ? pr.ans_b : pr.ans_a;
+            // pair_cf_sens_loss expects row p and row p+P to be the same counterfactual
+            // pair in fixed A/B order; do NOT alternate orientation by p parity.
+            const auto& seq_a = pr.a;
+            const auto& seq_b = pr.b;
+            const auto& ga = pr.ans_a;
+            const auto& gb = pr.ans_b;
             auto fill = [&](int row, const std::vector<int32_t>& seq, const std::vector<int32_t>& gold_tok) {
                 for (size_t i = 0; i < seq.size(); ++i) rows[row][i] = seq[i];
                 ans_slot[row] = pr.ans_pos;
@@ -221,6 +301,20 @@ int main(int argc, char** argv) {
             b->copy_h2d(d_ps.ptr, pair_slots.data(), (size_t)P * 4);
             in.cfd_slots = d_ps; in.cfd_pairs = P; in.cfd_chunk = align_chunk;
             lw.cfd = 2.0f; lw.sens = 0.5f;
+            // L_fact: gold fact slot = first occurrence of the gold fact token in the
+            // context chunk (excluding the answer position itself).
+            std::vector<int32_t> fact_slots(B, -1);
+            for (int r = 0; r < B; ++r) {
+                int off = align_chunk * S;
+                for (int t = 0; t < S && off + t < (int)rows[r].size(); ++t) {
+                    if (off + t >= ans_slot[r]) break;
+                    if (rows[r][(size_t)off + t] == gold[r]) { fact_slots[r] = t; break; }
+                }
+            }
+            Tensor d_fs = Tensor(b->malloc_raw((size_t)B * 4), DType::I32, {B}, false);
+            b->copy_h2d(d_fs.ptr, fact_slots.data(), (size_t)B * 4);
+            in.dfr_fact_slots = d_fs;
+            lw.dfr_fact = 2.0f;
         }
         StepOutput out = sx.train_step(in, lw, 2, true, false);
         if (!std::isfinite(out.loss_lm)) {
