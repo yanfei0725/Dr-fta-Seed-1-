@@ -96,3 +96,13 @@ def next_token_targets(ids, prompt_len):
 4. 正确的下一步：从干净语言基线 `runs/smoke_model.sxw` 用已修正的 next-token 数据集做**长程开放生成 SFT**（≥2,000 步，B=32，MAX_TOK=96 / MAX_TEXT=72），先把「说人话 + `<end>` 停止」训出来，再接 FCR/MCQ 迁移并在迁移阶段用低 LR + 回放保护语言能力；阶段验收通过后再启动 SXP 50.2→56→60→64M 扩容。
 
 **已推送修复：** `41fa3b1`（回退 Jan 2 不兼容 `blapo_ffi.dll`、评分器 `<end>` 合规、v3 数据）、`d5c3a6c`（README 更新、v4 next-token 对齐）。
+
+## 5. 补充对照实验（遗留高 LR 任务 + 干净基线）
+
+**对照 A：v1 同位置对齐 + lr=0.001（遗留后台任务，B=64、600 步、28,080 条）**
+`runs/sft_open_gen.log`：loss 13.85 → **0.3715**（充分收敛）。但 step200 / step400 / step600 开放探针全部是 `<ans>` 重复 32 次。证明**学习率与收敛程度不是根因，同位置对齐才是**。
+
+**对照 B：干净基线 `runs/smoke_model.sxw` + v4 next-token 对齐 + lr=5e-4（B=32、600 步）**
+`runs/sft_open_gen_clean.log`：loss 12.62 → 7.40。身份包原句输出全部为 `<end>`（立刻停止，无答案内容），`<ans>` 自复制不动点消失，但模型尚不具备语言内容生成能力（`smoke_model.sxw` 的 probe 首 token 全为 11508，属未充分语言预训练的初始化）。
+
+**推论：** 要让 SXPL 真正「说人话」，需要的是**足够规模的开放语言预训练/长程 SFT**（主表 279M est tokens，按 B=32 / 32768 tok/step 量级需数千步），而不是在判别式冻结权重或随机基线上做 600 步格式微调。格式（`<end>` 停止）已可由正确对齐 + 高 LR 学到，内容能力受制于语言建模训练量。
