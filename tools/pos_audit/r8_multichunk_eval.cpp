@@ -1,0 +1,207 @@
+// R8 Step1: multi-chunk counterfactual evaluation with full chunk-commit chain.
+// Unlike r2_cf_train (single chunk only), this commits every preceding chunk so
+// facts in chunk 0/1 must cross chunk boundaries via Event Carry + T-BPTT state.
+#include "../../tools/common/sxpl_tool_common.hpp"
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <random>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace sxpl;
+
+struct Args {
+    std::map<std::string, std::string> kv;
+    std::string gs(const std::string& k, const std::string& d = "") const {
+        auto it = kv.find(k); return it == kv.end() ? d : it->second;
+    }
+    int gi(const std::string& k, int d) const {
+        auto it = kv.find(k); return it == kv.end() ? d : std::atoi(it->second.c_str());
+    }
+};
+
+static std::vector<int32_t> get_arr(const std::string& s, size_t l, size_t r) {
+    std::vector<int32_t> out; int cur = 0; bool neg = false, in_num = false;
+    for (size_t i = l; i < r && i < s.size(); ++i) {
+        char c = s[i];
+        if (c == '-') { neg = true; in_num = true; cur = 0; }
+        else if (std::isdigit((unsigned char)c)) { in_num = true; cur = cur * 10 + (c - '0'); }
+        else if (in_num) { out.push_back(neg ? -cur : cur); cur = 0; neg = false; in_num = false; }
+    }
+    if (in_num) out.push_back(neg ? -cur : cur);
+    return out;
+}
+
+struct Pair {
+    std::string group;
+    int ans_pos = 0;
+    std::vector<int32_t> a, b, ans_a, ans_b;
+};
+
+static std::vector<Pair> load_pairs(const std::string& path) {
+    std::vector<Pair> out;
+    std::ifstream f(path); std::string line;
+    auto after_key = [](const std::string& s, const char* key, size_t from) -> size_t {
+        size_t p = s.find(key, from); if (p == std::string::npos) return std::string::npos;
+        p += std::strlen(key); while (p < s.size() && (s[p] == ':' || s[p] == ' ')) ++p; while (p < s.size() && (s[p] == ' ' || s[p] == '\t')) ++p;
+        return p;
+    };
+    while (std::getline(f, line)) {
+        if (line.find('{') == std::string::npos) continue;
+        Pair p;
+        size_t q = after_key(line, "\"group\"", 0);
+        if (q != std::string::npos && q < line.size() && line[q] == '"') {
+            size_t gs = q + 1, e = line.find('"', gs);
+            if (e != std::string::npos) p.group = line.substr(gs, e - gs);
+        }
+        q = after_key(line, "\"ans_pos\"", 0);
+        if (q != std::string::npos) p.ans_pos = std::atoi(line.c_str() + q);
+        q = after_key(line, "\"a_ids\"", 0);
+        if (q != std::string::npos) { size_t e = line.find(']', q); p.a = get_arr(line, q + 1, e == std::string::npos ? line.size() : e); }
+        q = after_key(line, "\"b_ids\"", 0);
+        if (q != std::string::npos) { size_t e = line.find(']', q); p.b = get_arr(line, q + 1, e == std::string::npos ? line.size() : e); }
+        q = after_key(line, "\"ans_a\"", 0);
+        if (q != std::string::npos) { size_t e = line.find(']', q); p.ans_a = get_arr(line, q + 1, e == std::string::npos ? line.size() : e); }
+        q = after_key(line, "\"ans_b\"", 0);
+        if (q != std::string::npos) { size_t e = line.find(']', q); p.ans_b = get_arr(line, q + 1, e == std::string::npos ? line.size() : e); }
+        if (!p.a.empty() && !p.b.empty()) out.push_back(p);
+    }
+    return out;
+}
+
+static std::vector<float> logits_after_prefix(NativeGenerator& gen, Backend* b, SXPLModel& sx,
+                                              const std::vector<int32_t>& ids, int ans_pos) {
+    const int S = sx.cfg.chunk_size;
+    gen.reset_state(b, sx);
+    int n_chunks = ans_pos / S + 1;
+    for (int c = 0; c < n_chunks - 1; ++c) {
+        std::vector<int32_t> cb(S, 1);
+        for (int t = 0; t < S; ++t) cb[t] = ids[(size_t)c * S + t];
+        gen.commit_chunk(b, sx, cb);
+    }
+    int off = (n_chunks - 1) * S;
+    std::vector<int32_t> cb(S, 1);
+    int fill = ans_pos - off + 1;
+    for (int t = 0; t < fill && off + t < (int)ids.size(); ++t) cb[t] = ids[(size_t)off + t];
+    return gen.partial_chunk_logits(b, sx, cb, fill);
+}
+
+static void evaluate(NativeGenerator& gen, Backend* b, SXPLModel& sx, const std::vector<Pair>& ps,
+                     const std::string& label) {
+    int flip = 0, both_prior = 0, ok_a = 0, ok_b = 0;
+    std::map<std::string, std::pair<int,int>> by_grp;
+    for (auto& p : ps) {
+        auto la = logits_after_prefix(gen, b, sx, p.a, p.ans_pos);
+        auto lb = logits_after_prefix(gen, b, sx, p.b, p.ans_pos);
+        auto prob = [](const std::vector<float>& lg, const std::vector<int32_t>& ans) {
+            double mx = -1e30; for (float v : lg) mx = std::max(mx, (double)v);
+            double z = 0, s = 0;
+            for (float v : lg) z += std::exp((double)v - mx);
+            for (int32_t id : ans) s += std::exp((double)lg[id] - mx);
+            return s / z;
+        };
+        bool ca = prob(la, p.ans_a) > prob(la, p.ans_b);
+        bool cb = prob(lb, p.ans_b) > prob(lb, p.ans_a);
+        ok_a += ca; ok_b += cb; flip += (ca && cb); both_prior += (!ca && !cb);
+        std::string g = p.group; auto d = g.find("_L"); if (d != std::string::npos) g = g.substr(0, d); auto d2 = g.find("_d"); if (d2 != std::string::npos) g = g.substr(0, d2);
+        by_grp[g].first++; by_grp[g].second += (ca && cb);
+    }
+    printf("[r8] dbg group0=%s ans_pos=%d lenA=%zu\n", ps.empty()?"":ps[0].group.c_str(), ps.empty()?0:ps[0].ans_pos, ps.empty()?0:ps[0].a.size());
+    printf("[r8] %s n=%zu flip=%d (%.3f) okA=%d okB=%d both_prior=%d |",
+           label.c_str(), ps.size(), flip, ps.size() ? (double)flip / ps.size() : 0.0, ok_a, ok_b, both_prior);
+    for (auto& kv : by_grp) printf(" %s=%d/%d", kv.first.c_str(), kv.second.second, kv.second.first);
+    printf("\n"); fflush(stdout);
+}
+
+int main(int argc, char** argv) {
+    Args args;
+    for (int i = 1; i < argc; ++i) {
+        std::string s = argv[i], k = s.substr(0, s.find('=')), v = s.substr(k.size() + 1);
+        args.kv[k] = v;
+    }
+    std::string ckpt = args.gs("ckpt"), train_p = args.gs("train"), hold_p = args.gs("holdout");
+    int steps = args.gi("steps", 0), log_every = args.gi("log_every", 25);
+    double lr = args.gs("lr", "0.001").empty() ? 0.001 : std::atof(args.gs("lr", "0.001").c_str());
+    std::string only = args.gs("only", "");
+    if (!only.empty()) _putenv_s("SXPL_TRAIN_ONLY", only.c_str());
+
+    auto train = load_pairs(train_p), hold = load_pairs(hold_p);
+    printf("[r8] loaded train=%zu holdout=%zu lr=%.5g steps=%d only=%s\n", train.size(), hold.size(), lr, steps, only.c_str());
+    ModelConfig cfg; SXPLModel sx;
+    Backend* b = BackendFactory::create(DeviceType::HIP);
+    sx.init(b, cfg, 20261214, true);
+    sx.configure_arenas(768ULL << 20, 256ULL << 20, 3ULL << 30, 768ULL << 20);
+    load_sxw(ckpt, b, sx.pool);
+    sx.pool.refresh_bf16_shadows(b);
+    g_blapo_state_pool = &sx.pool;
+    BlapoOptimizer opt; build_blapo_for_pool(opt, sx.pool, 0);
+    NativeGenerator gen; gen.init(b, sx);
+    evaluate(gen, b, sx, hold, "step0");
+
+    if (steps <= 0) return 0;
+    const int S = cfg.chunk_size, V = cfg.vocab, B = 8, P = 4;
+    std::vector<float> lrs(opt.group_count(), lr); opt.set_lr(lrs);
+    NativeDataLoader loader;
+    loader.load_schedule("K:/SXPL4D/data/schedule_train_dlg25.tsv", 512, 1.0, 20261214);
+    std::mt19937_64 rng(20261214);
+    int max_len = 0; for (auto& p : train) max_len = std::max(max_len, (int)std::max(p.a.size(), p.b.size()));
+    int max_c = max_len / S + 1;
+    printf("[r8] max_len=%d max_chunks=%d\n", max_len, max_c);
+
+    for (int st = 1; st <= steps; ++st) {
+        sx.pool.zero_grads(b);
+        // Build B rows: P A-rows at [0..P-1], P B-rows at [B/2..B/2+P-1].
+        std::vector<std::vector<int32_t>> rows(B, std::vector<int32_t>(max_c * S, 1));
+        std::vector<int32_t> ans_slot(B, 0), gold(B, 0);
+        for (int p = 0; p < P; ++p) {
+            const auto& pr = train[rng() % train.size()];
+            const auto& seq_a = (p % 2 == 0) ? pr.a : pr.b;
+            const auto& seq_b = (p % 2 == 0) ? pr.b : pr.a;
+            const auto& ga = (p % 2 == 0) ? pr.ans_a : pr.ans_b;
+            const auto& gb = (p % 2 == 0) ? pr.ans_b : pr.ans_a;
+            auto fill = [&](int row, const std::vector<int32_t>& seq, const std::vector<int32_t>& gold_tok) {
+                for (size_t i = 0; i < seq.size(); ++i) rows[row][i] = seq[i];
+                ans_slot[row] = pr.ans_pos;
+                gold[row] = gold_tok[0];
+            };
+            fill(p, seq_a, ga); fill(B / 2 + p, seq_b, gb);
+        }
+        // Single forward through train_step on packed chunks, then CE on the answer slots only.
+        StepInputs in;
+        in.B = B; in.n_chunks = max_c;
+        size_t n_elems = (size_t)B * max_c * S;
+        Tensor d_tok = Tensor(b->malloc_raw(n_elems * 4), DType::I32, {(int64_t)n_elems}, false);
+        Tensor d_lm  = Tensor(b->malloc_raw(n_elems * 4), DType::I32, {(int64_t)n_elems}, false);
+        Tensor d_ast = Tensor(b->malloc_raw(n_elems * 4), DType::I32, {(int64_t)n_elems}, false);
+        Tensor d_rec = Tensor(b->malloc_raw(n_elems * 4), DType::I32, {(int64_t)n_elems}, false);
+        std::vector<int32_t> tok(n_elems, 1), lm(n_elems, -1), ast(n_elems, -1), rec(n_elems, -1);
+        for (int c = 0; c < max_c; ++c)
+            for (int r = 0; r < B; ++r)
+                for (int t = 0; t < S; ++t)
+                    tok[((size_t)c * B + r) * S + t] = rows[r][(size_t)c * S + t];
+        for (int r = 0; r < B; ++r) {
+            int c = ans_slot[r] / S, t = ans_slot[r] % S;
+            lm[((size_t)c * B + r) * S + t] = gold[r];
+        }
+        b->copy_h2d(d_tok.ptr, tok.data(), n_elems * 4);
+        b->copy_h2d(d_lm.ptr, lm.data(), n_elems * 4);
+        b->copy_h2d(d_ast.ptr, ast.data(), n_elems * 4);
+        b->copy_h2d(d_rec.ptr, rec.data(), n_elems * 4);
+        in.tokens_i32 = d_tok; in.targets_lm_i32 = d_lm;
+        in.targets_ast_i32 = d_ast; in.targets_rec_i32 = d_rec;
+        LossWeights lw; lw.lm = 1.0f; lw.stable = 0; lw.route = 0;
+        StepOutput out = sx.train_step(in, lw, 2, true, false);
+        if (!std::isfinite(out.loss_lm)) { printf("[r8] non-finite at step %d\n", st); break; }
+        opt.step();
+        sx.pool.refresh_bf16_shadows(b);
+        if (st % log_every == 0 || st == 1) {
+            printf("[r8 step %d/%d] loss=%.4f\n", st, steps, out.loss_lm); fflush(stdout);
+            evaluate(gen, b, sx, hold, ("step" + std::to_string(st)).c_str());
+        }
+    }
+    return 0;
+}

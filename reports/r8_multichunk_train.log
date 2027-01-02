@@ -1,0 +1,21 @@
+[gemm-sol] loaded 73 tuned shapes from K:/SXPL4D/gemm_solution_table.txt
+[r8] loaded train=50 holdout=50 lr=0.001 steps=200 only=
+[sxw] file=K:/SXPL4D/runs/r7ext_0.001_1000/final.sxw format=v2 expected=115 loaded=115 missing=0 unexpected=0 shape_mismatch=0 checksum=OK
+[r8] dbg group0=entity_L0 ans_pos=40 lenA=42
+[r8] step0 n=50 flip=3 (0.060) okA=21 okB=31 both_prior=1 | entity=1/12 negation=1/2 number=1/24 relation=0/12
+[r8] max_len=82 max_chunks=3
+[r8 step 1/200] loss=4.9797
+[r8] dbg group0=entity_L0 ans_pos=40 lenA=42
+[r8] step1 n=50 flip=2 (0.040) okA=21 okB=30 both_prior=1 | entity=0/12 negation=1/2 number=1/24 relation=0/12
+[r8 step 50/200] loss=3.8331
+[r8] dbg group0=entity_L0 ans_pos=40 lenA=42
+[r8] step50 n=50 flip=2 (0.040) okA=23 okB=29 both_prior=0 | entity=2/12 negation=0/2 number=0/24 relation=0/12
+[r8 step 100/200] loss=1.5282
+[r8] dbg group0=entity_L0 ans_pos=40 lenA=42
+[r8] step100 n=50 flip=3 (0.060) okA=21 okB=32 both_prior=0 | entity=2/12 negation=0/2 number=1/24 relation=0/12
+[r8 step 150/200] loss=3.5558
+[r8] dbg group0=entity_L0 ans_pos=40 lenA=42
+[r8] step150 n=50 flip=0 (0.000) okA=30 okB=16 both_prior=4 | entity=0/12 negation=0/2 number=0/24 relation=0/12
+[r8 step 200/200] loss=4.4248
+[r8] dbg group0=entity_L0 ans_pos=40 lenA=42
+[r8] step200 n=50 flip=2 (0.040) okA=20 okB=32 both_prior=0 | entity=1/12 negation=0/2 number=1/24 relation=0/12
