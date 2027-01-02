@@ -13,7 +13,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
 ROOT = Path(r"K:\SXPL4D")
 Q_PATH = Path(r"C:\Users\Administrator\Documents\xwechat_files\wxid_0wnjxv8kvrj722_438b\msg\file\2027-01\DRAFTA-200-QUESTIONS.jsonl")
@@ -46,19 +46,39 @@ def extract_letter(raw):
     return (m.group(0) if m else ""), False
 
 
+def extract_letter_text(raw):
+    """Instruct-model response: prefer explicit answer markers, else first standalone A/B/C/D."""
+    s = (raw or "").strip()
+    m = re.search(r"(?:答案|选|选择|正确选项|正确答案)[:：是]?\s*([ABCD])", s)
+    if m:
+        return m.group(1), True
+    letter, ok = extract_letter(s)
+    if letter:
+        return letter, True
+    m = re.search(r"(?<![A-Za-z])[ABCD](?![A-Za-z])", s)
+    return (m.group(0) if m else ""), False
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
     ap.add_argument("--mode", choices=["raw", "chat"], default="raw")
     ap.add_argument("--max-new", type=int, default=12)
+    ap.add_argument("--letter-from-text", action="store_true",
+                    help="Extract answer letter from natural-language response (for instruct models)")
+    ap.add_argument("--tie-embeddings", action="store_true",
+                    help="Force lm_head tied to embed_tokens (Pisces config omits tie_word_embeddings)")
     args = ap.parse_args()
     qs = [json.loads(l) for l in Q_PATH.read_text(encoding="utf-8").splitlines() if l.strip()]
     key = json.loads(K_PATH.read_text(encoding="utf-8"))
 
     t0 = time.time()
-    tok = AutoTokenizer.from_pretrained(args.model)
+    tok = AutoTokenizer.from_pretrained(args.model, trust_remote_code=True)
     tok.pad_token = tok.eos_token
-    m = AutoModelForCausalLM.from_pretrained(args.model)
+    cfg = AutoConfig.from_pretrained(args.model, trust_remote_code=True)
+    if args.tie_embeddings:
+        cfg.tie_word_embeddings = True
+    m = AutoModelForCausalLM.from_pretrained(args.model, config=cfg, trust_remote_code=True)
     m.eval()
     n_params = sum(p.numel() for p in m.parameters())
     print(f"loaded {args.model} params={n_params} in {time.time()-t0:.1f}s", flush=True)
@@ -80,7 +100,7 @@ def main():
             gen = m.generate(ids, max_new_tokens=args.max_new, do_sample=False,
                              pad_token_id=tok.eos_token_id)[0, ids.shape[1]:]
             raw = tok.decode(gen, skip_special_tokens=True)
-            letter, ok = extract_letter(raw)
+            letter, ok = (extract_letter(raw) if not args.letter_from_text else extract_letter_text(raw))
             gt = key[q["id"]]["answer"]
             hit = (letter == gt)
             correct += int(hit); compliant += int(ok)
