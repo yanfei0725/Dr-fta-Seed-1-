@@ -98,7 +98,7 @@ int main(int argc, char** argv) {
     };
     std::string ckpt = gs("ckpt"), data_p = gs("data", "data/open_sft.jsonl");
     std::string save_p = gs("save");
-    int steps = gi("steps", 400), log_every = gi("log_every", 50), B = gi("B", 64);
+    int steps = gi("steps", 400), log_every = gi("log_every", 50), B = gi("B", 32);
     double lr = std::atof(gs("lr", "0.001").c_str());
     std::string only = gs("only", "");
     if (!only.empty()) _putenv_s("SXPL_TRAIN_ONLY", only.c_str());
@@ -118,9 +118,11 @@ int main(int argc, char** argv) {
     NativeGenerator gen; gen.init(b, sx);
     try { g_probe_tok.load("tokenizer/sxpl_bpe.txt"); g_probe_tok_ok = true; }
     catch (...) { g_probe_tok_ok = false; }
+    // Free 2.5GB: inference scratch is only used by the short probe, not training.
+    gen.scratch_arena->init(512ULL << 20, b->type() == DeviceType::CPU, b->hip_device_id(), b);
     // Configure arenas AFTER gen.init()/probe so they are clean and sized for B=64.
-    sx.configure_arenas(4096ULL << 20, 3584ULL << 20, 4ULL << 30, 4ULL << 30);
-    printf("[sft] arenas configured (oa=4096MB og=3584MB ia=4096MB ig=4096MB)\n"); fflush(stdout);
+    sx.configure_arenas(3200ULL << 20, 3200ULL << 20, 3200ULL << 20, 3200ULL << 20);
+    printf("[sft] arenas configured (4x3200MB, scratch=512MB)\n"); fflush(stdout);
 
     const int S = cfg.chunk_size, V = cfg.vocab;
     int max_len = 0;

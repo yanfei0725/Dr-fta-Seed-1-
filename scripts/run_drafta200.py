@@ -27,6 +27,8 @@ def build_prompt(q):
 def extract_letter(raw):
     """首个独立选项字母；合规 = 单字母或同一字母重复（模型未在首字符后发 <end>）。"""
     s = (raw or "").strip()
+    # 语义等价的三种合规输出：单字母、同一字母重复、字母后紧跟 <end>
+    s = re.sub(r"<end>\s*$", "", s).strip()
     if s in ("A", "B", "C", "D"):
         return s, True
     if s and len(set(s)) == 1 and s[0] in ("A", "B", "C", "D"):
