@@ -1,0 +1,62 @@
+{
+  "seed": 20270103,
+  "total": 3600,
+  "splits": {
+    "train": 2400,
+    "val": 600,
+    "test": 600
+  },
+  "families": {
+    "train": [
+      "Lor",
+      "Nor",
+      "Ven",
+      "Sel",
+      "Tor",
+      "Mir",
+      "Zed",
+      "Kor",
+      "Bla",
+      "Rin",
+      "Fen",
+      "Dus"
+    ],
+    "val": [
+      "Val",
+      "Qin",
+      "Hao",
+      "Moe"
+    ],
+    "test": [
+      "Tes",
+      "Yun",
+      "Sar",
+      "Pex"
+    ]
+  },
+  "categories": {
+    "fact_change_cf": 600,
+    "entity_relation": 600,
+    "paraphrase_inv": 600,
+    "distractor": 600,
+    "multichunk_update": 600,
+    "abstain": 600
+  },
+  "files": {
+    "train": {
+      "path": "K:\\SXPL4D\\data\\fcrd_train.jsonl",
+      "count": 2400,
+      "sha256": "9201645ddfb682a74f06d00db0ab41d4f605fe03e27e44497ba7640be32028d3"
+    },
+    "val": {
+      "path": "K:\\SXPL4D\\data\\fcrd_val.jsonl",
+      "count": 600,
+      "sha256": "e263be858835c682e099bbe1a51160156d7c5f4b2eca386a9a7ef803c495ec35"
+    },
+    "test": {
+      "path": "K:\\SXPL4D\\data\\fcrd_test.jsonl",
+      "count": 600,
+      "sha256": "739e035453875c17fd06665904f4ed28879e9bef0c782d89809469fc9712c023"
+    }
+  }
+}
