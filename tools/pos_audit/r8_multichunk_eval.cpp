@@ -134,7 +134,7 @@ int main(int argc, char** argv) {
     ModelConfig cfg; SXPLModel sx;
     Backend* b = BackendFactory::create(DeviceType::HIP);
     sx.init(b, cfg, 20261214, true);
-    sx.configure_arenas(768ULL << 20, 256ULL << 20, 3ULL << 30, 768ULL << 20);
+    sx.configure_arenas(1024ULL << 20, 512ULL << 20, 3ULL << 30, 768ULL << 20);
     load_sxw(ckpt, b, sx.pool);
     sx.pool.refresh_bf16_shadows(b);
     g_blapo_state_pool = &sx.pool;

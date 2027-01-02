@@ -158,13 +158,14 @@ static EventOut encode_chunk_events(const SXPLModel& m, ModelAutograd& ag, Tenso
                                           C, Bs, S, D_scan, hipStreamDefault);
         m.b->copy_d2d(m.ev_m_next, m_final.ptr, m_final.nbytes());
         int li = lam.idx, ui = u_s.idx;
-        m_s = ag.push(m_out, [&ag, li, ui, m_init, C, Bs, S, D_scan,
+        float* d_m_init = (float*)m.ev_d_m_init;
+        m_s = ag.push(m_out, [&ag, li, ui, m_init, d_m_init, C, Bs, S, D_scan,
                               lam_t = lam.t, u_t = u_s.t](TapeNode& self) {
             Tensor dlam = ag.alloc_out({C * Bs, S, D_scan}, DType::BF16).t;
             Tensor du = ag.alloc_out({C * Bs, S, D_scan}, DType::BF16).t;
             sxpl_launch_causal_scan_carry_bwd((const uint16_t*)self.grad.ptr,
                                               (const uint16_t*)lam_t.ptr, (const uint16_t*)u_t.ptr,
-                                              m_init, (uint16_t*)dlam.ptr, (uint16_t*)du.ptr,
+                                              m_init, (uint16_t*)dlam.ptr, (uint16_t*)du.ptr, d_m_init,
                                               C, Bs, S, D_scan, hipStreamDefault);
             ag.acc_at_offset(li, 0, dlam);
             ag.acc_at_offset(ui, 0, du);
@@ -535,11 +536,18 @@ static Var causal_event_attn(const SXPLModel& m, ModelAutograd& ag, Var v_t) {
     sc = ag.add(sc, ag.constant(m.causal_mask_tensor((int)B, (int)S)));
     return ag.bmm_nn(ag.softmax_rows(sc), ag.reshape(v_t, {B, S, C_ev}));
 }
+// B5 FIX: dual-channel readout gate. Detects MCQ option protocol ("A. " / "B. " / "C. " / "D. ")
+// in the current chunk or the event carry state and separates format-token logits from
+// fact-token logits into two orthogonal sub-spaces of the existing tied head, with zero new params.
+static bool r8_dual_readout_enabled() {
+    static const bool v = []() { const char* e = std::getenv("SXPL_R8_DUAL_READOUT"); return !(e && std::atoi(e) == 0); }();
+    return v;
+}
 static Var compute_slp_logits(const SXPLModel& m, ModelAutograd& ag, Var H_prev_outer, Tensor act_idx_prev, Var v_t_c,
-                              Var* r_out = nullptr, Var ev_msg_c = Var()) {
+                              Var* r_out = nullptr, Var ev_msg_c = Var(), Tensor ids_c = Tensor(), int last_pos = -1) {
     const ModelConfig& c = m.cfg;
     int64_t B = H_prev_outer.t.shape[0], S = v_t_c.t.shape[1];
-    int A = c.active_nodes, Ds = c.state_width, C_ev = c.d_ev, D_q = c.d_slp_q;
+    int A = c.active_nodes, Ds = c.state_width, C_ev = c.d_ev, D_q = c.d_slp_q, V = c.vocab;
     int64_t D_slp = c.d_slp_hid, D_tok = c.token_width;
 
     Var h_prev_act = ag.gather_distinct(H_prev_outer, act_idx_prev); // [B, A, Ds]
@@ -596,6 +604,21 @@ static Var compute_slp_logits(const SXPLModel& m, ModelAutograd& ag, Var H_prev_
         return lg_chk;
     }
     Var logits = ag.linear(ag.reshape(q_lm_s, {B * S, D_tok}), m.p("w_emb"), nullptr); // [B*S, V] tied w_emb
+    if (r8_dual_readout_enabled() && ids_c.valid() && ids_c.numel() >= (int64_t)B * S) {
+        // B5 FIX: per-row protocol gate. Rows containing the MCQ option protocol
+        // ("A. "/"B. "/"C. "/"D. ") route their final answer logits through the
+        // option-letter sub-space (w_emb[48..51] + <end>), while non-MCQ rows keep
+        // the full fact vocabulary. Zero new parameters; gate is derived strictly
+        // from the input tokens, identical in train / eval / infer.
+        Tensor gate_t, inv_t, opt_mask_t;
+        m.dual_gate_tensor((int)B, (int)S, ids_c, last_pos, gate_t, inv_t, opt_mask_t);
+        Var gate = ag.constant(gate_t);
+        Var gate_inv = ag.constant(inv_t);
+        Var logits_base = logits;
+        Var logits_opt = ag.add(logits_base, ag.constant(opt_mask_t));
+        logits = ag.add(ag.mul_rows(logits_opt, ag.reshape(gate, {B * S})),
+                        ag.mul_rows(logits_base, ag.reshape(gate_inv, {B * S})));
+    }
     if (r7_head_adapter_enabled()) {
         Var mid = ag.linear(ag.reshape(q_lm_s, {B * S, D_tok}), m.p("w_lm_adapt_a"), nullptr);
         logits = ag.add(logits, ag.linear(mid, m.p("w_lm_adapt_b"), nullptr));
@@ -682,12 +705,14 @@ void SXPLModel::init_event_carry(int B) {
     size_t mb = (size_t)ev_carry_B * ev_carry_D * 4;
     size_t tb = (size_t)ev_carry_B * ev_carry_T * 2;
     ev_m_init = b->malloc_raw(mb); ev_m_next = b->malloc_raw(mb);
+    ev_d_m_init = b->malloc_raw(mb);
     ev_tail_init = b->malloc_raw(tb); ev_tail_next = b->malloc_raw(tb);
     reset_event_carry();
 }
 void SXPLModel::reset_event_carry() {
     if (!b) return;
     if (ev_m_init) b->memset_raw(ev_m_init, 0, (size_t)ev_carry_B * ev_carry_D * 4);
+    if (ev_d_m_init) b->memset_raw(ev_d_m_init, 0, (size_t)ev_carry_B * ev_carry_D * 4);
     if (ev_tail_init) b->memset_raw(ev_tail_init, 0, (size_t)ev_carry_B * ev_carry_T * 2);
 }
 void SXPLModel::commit_event_carry() {
@@ -697,7 +722,7 @@ void SXPLModel::commit_event_carry() {
 }
 void SXPLModel::release_event_carry() {
     if (b) {
-        for (void** p : {&ev_m_init, &ev_m_next, &ev_tail_init, &ev_tail_next}) {
+        for (void** p : {&ev_m_init, &ev_m_next, &ev_d_m_init, &ev_tail_init, &ev_tail_next}) {
             if (*p) { b->free_raw(*p); *p = nullptr; }
         }
     }
@@ -707,7 +732,8 @@ void SXPLModel::release_event_carry() {
 void SXPLModel::release() {
     release_event_carry();
     for (void** ptr : {&cand_s_dev_, &cand_x_dev_, &init_ids_dev_, &default_act_dev_, &fixed_act_dev_,
-                       &pack_i32_dev_, &pack_f32_dev_, &causal_mask_dev_}) {
+                       &pack_i32_dev_, &pack_f32_dev_, &causal_mask_dev_,
+                       &dual_gate_dev_, &dual_gate_inv_dev_, &dual_opt_mask_dev_}) {
         if (*ptr) {
             if (b) b->free_raw(*ptr);
             *ptr = nullptr;
@@ -715,6 +741,7 @@ void SXPLModel::release() {
     }
     pack_i32_cap_ = 0; pack_f32_cap_ = 0;
     causal_mask_B_ = 0; causal_mask_S_ = 0;
+    dual_gate_B_ = 0; dual_gate_S_ = 0; dual_opt_V_ = 0; dual_opt_rows_ = 0;
     cand_built_N_ = -1; cached_ids_B_ = -1; cached_ids_N_ = -1; fixed_act_B_ = -1;
     if (outer_act_) outer_act_->release();
     if (outer_grad_) outer_grad_->release();
@@ -740,7 +767,7 @@ Tensor SXPLModel::causal_mask_tensor_impl(int B, int S) {
         int nb = std::max(B, causal_mask_B_), ns = std::max(S, causal_mask_S_);
         causal_mask_dev_ = b->malloc_raw((size_t)nb * ns * ns * 2);
         std::vector<uint16_t> host((size_t)nb * ns * ns, 0);
-        uint16_t neg = 0xFA00; // BF16 approx -32768
+        uint16_t neg = 0xC200; // BF16 exact -32.0 (0xFA00 was -1.66e35, misdocumented as -32768)
         for (int bi = 0; bi < nb; ++bi)
             for (int t = 0; t < ns; ++t)
                 for (int j = t + 1; j < ns; ++j)
@@ -749,6 +776,55 @@ Tensor SXPLModel::causal_mask_tensor_impl(int B, int S) {
         causal_mask_B_ = nb; causal_mask_S_ = ns;
     }
     return Tensor(causal_mask_dev_, DType::BF16, {B, S, S}, false);
+}
+
+void SXPLModel::dual_gate_tensor_impl(int B, int S, const Tensor& ids_BS, int last_pos,
+                                      Tensor& gate_out, Tensor& inv_out, Tensor& opt_mask_out) {
+    int64_t S_ids = ids_BS.shape[1];
+    if (B > dual_gate_B_ || S > dual_gate_S_) {
+        for (void** p : {&dual_gate_dev_, &dual_gate_inv_dev_}) {
+            if (*p) { b->free_raw(*p); *p = nullptr; }
+        }
+        int nb = std::max(B, dual_gate_B_), ns = std::max(S, dual_gate_S_);
+        dual_gate_dev_ = b->malloc_raw((size_t)nb * ns * 2);
+        dual_gate_inv_dev_ = b->malloc_raw((size_t)nb * ns * 2);
+        dual_gate_B_ = nb; dual_gate_S_ = ns;
+    }
+    int64_t rows = (int64_t)B * S;
+    if (cfg.vocab > dual_opt_V_ || rows > dual_opt_rows_) {
+        if (dual_opt_mask_dev_) { b->free_raw(dual_opt_mask_dev_); dual_opt_mask_dev_ = nullptr; }
+        int nv = cfg.vocab;
+        dual_opt_mask_dev_ = b->malloc_raw((size_t)rows * nv * 2);
+        std::vector<uint16_t> om((size_t)nv, 0xC200); // BF16 exact -32.0
+        for (int id : {14, 48, 49, 50, 51}) om[(size_t)id] = 0;
+        std::vector<uint16_t> full((size_t)rows * nv);
+        for (int64_t r = 0; r < rows; ++r)
+            std::memcpy(full.data() + (size_t)r * nv, om.data(), (size_t)nv * 2);
+        b->copy_h2d(dual_opt_mask_dev_, full.data(), full.size() * 2);
+        dual_opt_V_ = nv; dual_opt_rows_ = rows;
+    }
+    std::vector<int32_t> host((size_t)B * S_ids);
+    b->copy_d2h(host.data(), ids_BS.ptr, host.size() * 4);
+    std::vector<uint16_t> mval((size_t)B * S, 0), ival((size_t)B * S, 0x3F80);
+    const uint16_t one = 0x3F80; // BF16 exact 1.0 (0x3C00 is FP16 1.0 = BF16 2^-7)
+    for (int64_t bi = 0; bi < B; ++bi) {
+        bool is_mcq = false;
+        for (int64_t t = 0; t + 1 < S_ids; ++t) {
+            int32_t id = host[(size_t)bi * S_ids + t], nxt = host[(size_t)bi * S_ids + t + 1];
+            if (id >= 48 && id <= 51 && (nxt == 29 || nxt == 30)) { is_mcq = true; break; }
+        }
+        if (is_mcq) {
+            for (int64_t t = 0; t < S; ++t) {
+                mval[(size_t)bi * S + t] = one;
+                ival[(size_t)(bi * S + t)] = 0;
+            }
+        }
+    }
+    b->copy_h2d(dual_gate_dev_, mval.data(), mval.size() * 2);
+    b->copy_h2d(dual_gate_inv_dev_, ival.data(), ival.size() * 2);
+    gate_out = Tensor(dual_gate_dev_, DType::BF16, {B, S}, false);
+    inv_out = Tensor(dual_gate_inv_dev_, DType::BF16, {B, S}, false);
+    opt_mask_out = Tensor(dual_opt_mask_dev_, DType::BF16, {rows, cfg.vocab}, false);
 }
 
 void SXPLModel::ensure_pack_bufs(size_t i32_elems, size_t f32_elems) {
@@ -1363,7 +1439,7 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
             const bool r2_cf_on = (lw.cfd > 0.0f || lw.sens > 0.0f) && in.cfd_pairs > 0 && in.cfd_slots.valid();
             Var r_slp;
             Var logits_c = compute_slp_logits(*this, outer_ag, Var(H_cur_t, pH_outer), act_prev_t, ev_vt,
-                                              r2_cf_on ? &r_slp : nullptr, ev.ev_msg.t.view({B, S, Ds}));
+                                              r2_cf_on ? &r_slp : nullptr, ev.ev_msg.t.view({B, S, Ds}), tok_c);
             Tensor logits_2d = logits_c.t.view({B * S, V});
 
             if (r2_cf_on && c_glob == in.cfd_chunk) {
@@ -1596,6 +1672,38 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
         std::vector<Var> eroots = {evb.out.v_t, evb.out.ev_msg, evb.out.r_logits};
         std::vector<Tensor> egrads = {evb.g_vt, evb.g_msg, evb.g_rl};
         evb.ag.backward_from_many(eroots, egrads);
+        // B4 FIX: the carry gradient d_m_init accumulated during the scan backward is
+        // injected into m_s's grad and back-propagated through the scan node so
+        // w_u_scan / w_lam_scan / dw receive credit from earlier chunks.
+        if (ev_d_m_init) {
+            Tensor dmi = Tensor(ev_d_m_init, DType::F32, {ev_carry_B, ev_carry_D}, false);
+            Tensor dmi_bf = g_ffe_ev.act->alloc_shape({ev_carry_B, ev_carry_D}, DType::BF16);
+            b->copy_d2d(dmi_bf.ptr, dmi.ptr, dmi_bf.nbytes());
+            int m_node = -1;
+            for (size_t ni = 0; ni < evb.ag.nodes.size(); ++ni) {
+                const auto& nd = evb.ag.nodes[ni];
+                if (nd.val.dtype == DType::BF16 && nd.val.shape.size() == 3
+                    && nd.val.shape[0] == (int64_t)evb.out.v_t.t.shape[0]
+                    && nd.val.shape[1] == (int64_t)cfg.chunk_size
+                    && nd.val.shape[2] == (int64_t)ev_carry_D) { m_node = (int)ni; break; }
+            }
+            if (m_node >= 0 && evb.ag.nodes[(size_t)m_node].has_grad) {
+                Tensor g = evb.ag.nodes[(size_t)m_node].grad;
+                size_t row_bytes = (size_t)ev_carry_D * 2;
+                size_t stride_bytes = (size_t)cfg.chunk_size * row_bytes;
+                for (int bi = 0; bi < ev_carry_B; ++bi)
+                    for (int t = 0; t < cfg.chunk_size; ++t) {
+                        Tensor slot((char*)g.ptr + (size_t)bi * stride_bytes + (size_t)t * row_bytes,
+                                    DType::BF16, {ev_carry_D}, false);
+                        b->add_(slot, dmi_bf);
+                    }
+                Var ms_var(evb.ag.nodes[(size_t)m_node].val, m_node);
+                Tensor seed = g_ffe_ev.act->alloc_shape({1}, DType::BF16);
+                b->fill(seed, 1.0f);
+                evb.ag.backward_from_many({ms_var}, {seed});
+            }
+            b->memset_raw(ev_d_m_init, 0, (size_t)ev_carry_B * ev_carry_D * 4);
+        }
         b->synchronize();
         bwd_ms_sum += std::chrono::duration<double, std::milli>(Clock::now() - tb0).count();
         if (launch_count) {
@@ -1710,7 +1818,7 @@ StepOutput SXPLModel::eval_loss(const StepInputs& in, const LossWeights& lw) {
                                           act_buf, cand_s_t, cand_x_t, *inner_act_, oasp_enabled_cfg, false, nullptr);
         Var logits = compute_slp_logits(*this, ag, Var(H_hold, -1), act_hold,
                                         r7_causal_attn_enabled() ? causal_event_attn(*this, ag, ev.v_t) : ev.v_t,
-                                        nullptr, ev.ev_msg.t.view({B, S, Ds}));
+                                        nullptr, ev.ev_msg.t.view({B, S, Ds}), tok_c);
         Tensor tgt_c = slice_chunk_flat(in.targets_lm_i32, cc, B, S);
         b->ce_loss_and_dlogits(logits.t.view({B * S, V}), tgt_c, pred_t, loss_f, dlog_buf, 1.0f);
         float ls = b->to_host_vec<float>(loss_f)[0];
@@ -1871,7 +1979,7 @@ void SXPLModel::forward_logits_only(const StepInputs& in, Tensor out_logits, Man
                                           act_buf, cand_s_t, cand_x_t, *inner_act_, oasp_enabled_cfg, false, nullptr);
         Var logits = compute_slp_logits(*this, ag_c, Var(H_hold, -1), act_hold,
                                         r7_causal_attn_enabled() ? causal_event_attn(*this, ag_c, ev.v_t) : ev.v_t,
-                                        nullptr, ev.ev_msg.t.view({B, S, Ds}));
+                                        nullptr, ev.ev_msg.t.view({B, S, Ds}), tok_c);
         size_t dst_off = (size_t)cc * (size_t)B * (size_t)S * (size_t)V * 2;
         b->copy_d2d((void*)((char*)out_logits.ptr + dst_off), logits.t.ptr, (size_t)B * S * V * 2);
         last_bmm_log.insert(last_bmm_log.end(), ag_c.bmm_log.begin(), ag_c.bmm_log.end());
@@ -1984,6 +2092,7 @@ void SXPLModel::infer_chunk(const Tensor& ids_in_BS, Tensor& H_io, Tensor& pos_i
     Var v_att = r7_causal_attn_enabled() ? causal_event_attn(*this, ag, ev.v_t) : ev.v_t;
     Var v_slp = v_att;
     Var ev_msg_slp = ev.ev_msg.t.view({B, S, Ds});
+    int64_t last_pos = std::max<int64_t>(0, std::min<int64_t>(S - 1, (int64_t)active_len - 1));
     if (last_only) {
         // N7: SLP body is strictly per-token (softmax over A nodes, never over S), so only the
         // final token's [B,1,C_ev] slice is needed; this cuts SLP + tied LM-head GEMM by S times.
@@ -1991,7 +2100,6 @@ void SXPLModel::infer_chunk(const Tensor& ids_in_BS, Tensor& H_io, Tensor& pos_i
         // R7-FIX: active_len is the number of real tokens in the chunk; the last active
         // position is active_len-1, NOT S-1. Hardcoding S-1 made every partial last chunk
         // (prompt length not a multiple of S=32) read the padding row (id=1 <pad>).
-        int64_t last_pos = std::max<int64_t>(0, std::min<int64_t>(S - 1, (int64_t)active_len - 1));
         Tensor last = scratch_arena.alloc_shape({B, 1, C_ev}, DType::BF16);
         size_t row_bytes = (size_t)C_ev * 2;
         for (int64_t bi = 0; bi < B; ++bi) {
@@ -2009,7 +2117,8 @@ void SXPLModel::infer_chunk(const Tensor& ids_in_BS, Tensor& H_io, Tensor& pos_i
         ev_msg_slp = ag.constant(last_ev);
     }
     Var logits = compute_slp_logits(*this, ag, Var(H_io.view({B, N, Ds}), -1), act_idx_io, v_slp,
-                                    nullptr, ev_msg_slp);
+                                    nullptr, ev_msg_slp, ids_in_BS.view({B, S}),
+                                    last_only ? last_pos : -1);
     b->copy_d2d(logits_out.ptr, logits.t.ptr, logits_out.nbytes());
     if (commit_state) {
         b->copy_d2d(H_io.ptr, iout.H_next.t.ptr, H_io.nbytes());

@@ -53,6 +53,7 @@ int main(int argc, char** argv) {
         void* d_ms_c = b->malloc_raw(rows * T * Ds * 2), *d_ms_s = b->malloc_raw(rows * T * Ds * 2);
         void* d_dlam_c = b->malloc_raw(rows * T * Ds * 2), *d_dlam_s = b->malloc_raw(rows * T * Ds * 2);
         void* d_du_c = b->malloc_raw(rows * T * Ds * 2), *d_du_s = b->malloc_raw(rows * T * Ds * 2);
+        void* d_m_init_grad = b->malloc_raw(Bs * Ds * 4);
 
         bool all_ok = true;
         auto check = [&](const char* name, void* a, void* b_, size_t n, size_t elem_sz, bool bf16, bool strict = true) {
@@ -116,7 +117,7 @@ int main(int argc, char** argv) {
         check("dwconv db zero-carry", d_db_c, d_db_s, D, 4, false);
 
         sxpl_launch_causal_scan_carry_bwd((const uint16_t*)d_dm, (const uint16_t*)d_lam, (const uint16_t*)d_u,
-                                          (const float*)d_m0, (uint16_t*)d_dlam_c, (uint16_t*)d_du_c,
+                                          (const float*)d_m0, (uint16_t*)d_dlam_c, (uint16_t*)d_du_c, (float*)d_m_init_grad,
                                           C, Bs, T, Ds, hipStreamDefault);
         sxpl_launch_causal_scan_bwd((const uint16_t*)d_dm, (const uint16_t*)d_lam, (const uint16_t*)d_ms_s,
                                     (const uint16_t*)d_u, (uint16_t*)d_dlam_s, (uint16_t*)d_du_s,
@@ -187,7 +188,7 @@ int main(int argc, char** argv) {
 
         // N6: causal scan backward exactness vs FP32 reference (carry kernel, T<=64)
         sxpl_launch_causal_scan_carry_bwd((const uint16_t*)d_dm, (const uint16_t*)d_lam, (const uint16_t*)d_u,
-                                          (const float*)d_m0, (uint16_t*)d_dlam_c, (uint16_t*)d_du_c,
+                                          (const float*)d_m0, (uint16_t*)d_dlam_c, (uint16_t*)d_du_c, (float*)d_m_init_grad,
                                           C, Bs, T, Ds, hipStreamDefault);
         std::vector<uint16_t> dlam_h(rows * T * Ds), du_h(rows * T * Ds);
         b->copy_d2h(dlam_h.data(), d_dlam_c, dlam_h.size() * 2);
@@ -232,7 +233,7 @@ int main(int argc, char** argv) {
         // Release
         for (void* p : {d_x, d_kw, d_bias, d_lam, d_u, d_dm, d_dy, d_tail0, d_m0, d_tailn, d_mn,
                         d_dw_c, d_dw_s, d_dx_c, d_dx_s, d_dkw_c, d_dkw_s, d_db_c, d_db_s,
-                        d_ms_c, d_ms_s, d_dlam_c, d_dlam_s, d_du_c, d_du_s}) b->free_raw(p);
+                        d_ms_c, d_ms_s, d_dlam_c, d_dlam_s, d_du_c, d_du_s, d_m_init_grad}) b->free_raw(p);
         printf("[n5-n6] %s\n", all_ok ? "ALL PASS" : "FAILED");
         return all_ok ? 0 : 1;
     } catch (const std::exception& e) { fprintf(stderr, "[n5-n6] ERROR: %s\n", e.what()); return 1; }

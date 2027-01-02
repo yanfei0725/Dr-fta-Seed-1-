@@ -94,6 +94,7 @@ public:
     // N5 Event Encoder Carry State (optional, env SXPL_EVENT_CARRY=1; default off for ORIG parity)
     void* ev_m_init = nullptr;     // [B, d_state_scan] FP32
     void* ev_m_next = nullptr;     // [B, d_state_scan] FP32
+    void* ev_d_m_init = nullptr;   // [B, d_state_scan] FP32: B4 carry gradient accumulator
     void* ev_tail_init = nullptr;  // [B, (kw_ev-1)*dil*d_ev] BF16
     void* ev_tail_next = nullptr;  // same
     int ev_carry_B = 0, ev_carry_D = 0, ev_carry_T = 0;
@@ -138,6 +139,10 @@ public:
     Tensor causal_mask_tensor(int B, int S) const {
         return const_cast<SXPLModel*>(this)->causal_mask_tensor_impl(B, S);
     }
+    void dual_gate_tensor(int B, int S, const Tensor& ids_BS, int last_pos, Tensor& gate_out,
+                          Tensor& inv_out, Tensor& opt_mask_out) const {
+        const_cast<SXPLModel*>(this)->dual_gate_tensor_impl(B, S, ids_BS, last_pos, gate_out, inv_out, opt_mask_out);
+    }
 
     // NoGrad forward computing logits [n_chunks, B, S, V] BF16 (contiguous per chunk), used for causality & generation.
     void forward_logits_only(const StepInputs& in, Tensor out_logits, ManifoldSnapshot* snap_first_chunk = nullptr);
@@ -177,6 +182,14 @@ private:
     void* causal_mask_dev_ = nullptr;  // R7-COND: [B,S,S] BF16 causal additive mask
     int causal_mask_B_ = 0, causal_mask_S_ = 0;
     Tensor causal_mask_tensor_impl(int B, int S);
+    // R8-B5: persistent device constants for dual-channel readout gate (never in act_arena)
+    void* dual_gate_dev_ = nullptr;     // [B,S] BF16 1.0 on MCQ rows
+    void* dual_gate_inv_dev_ = nullptr; // [B,S] BF16 1.0 - dual_gate_dev_
+    void* dual_opt_mask_dev_ = nullptr; // [1,V] BF16 -32.0 except {<end>,A,B,C,D}
+    int dual_gate_B_ = 0, dual_gate_S_ = 0, dual_opt_V_ = 0;
+    int64_t dual_opt_rows_ = 0;
+    void dual_gate_tensor_impl(int B, int S, const Tensor& ids_BS, int last_pos,
+                               Tensor& gate_out, Tensor& inv_out, Tensor& opt_mask_out);
     void* pack_i32_dev_ = nullptr; size_t pack_i32_cap_ = 0;
     void* pack_f32_dev_ = nullptr; size_t pack_f32_cap_ = 0;
     void ensure_pack_bufs(size_t i32_elems, size_t f32_elems);

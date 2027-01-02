@@ -1304,46 +1304,42 @@ __global__ void k_causal_scan_carry_fwd(const uint16_t* lam, const uint16_t* u, 
 }
 __global__ void k_causal_scan_carry_bwd(const uint16_t* d_m, const uint16_t* lam, const uint16_t* u,
                                         const float* m_init, uint16_t* d_lam, uint16_t* d_u,
-                                        int64_t C, int64_t B, int64_t T, int64_t D) {
+                                        float* d_m_init, int64_t C, int64_t B, int64_t T, int64_t D) {
     int64_t bd = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
     int64_t stride = (int64_t)gridDim.x * blockDim.x;
     int64_t BD = B * D;
     for (; bd < BD; bd += stride) {
         int64_t b = bd / D, d = bd % D;
-        float ms[32];
         float m = m_init[bd];
-        for (int64_t c = 0; c < C && c < 32; ++c) {
-            ms[c] = m;
-            for (int64_t t = 0; t < T; ++t) {
-                int64_t idx = ((c * B + b) * T + t) * D + d;
-                float l = bf2f(lam[idx]);
-                m = l * m + (1.0f - l) * bf2f(u[idx]);
-            }
-        }
-        // Detach carry gradient at the start of the step (T-BPTT cut).
         float dm_next = 0.f;
-        for (int64_t c = C - 1; c >= 0 && c < 32; --c) {
-            m = ms[c];
-            float mp[64];
-            bool exact = (T <= 64);
-            if (exact) {
+        for (int64_t c = C - 1; c >= 0; --c) {
+            m = m_init[bd];
+            for (int64_t cc = 0; cc < c; ++cc) {
                 for (int64_t t = 0; t < T; ++t) {
-                    int64_t idx = ((c * B + b) * T + t) * D + d;
-                    mp[t] = m;
+                    int64_t idx = ((cc * B + b) * T + t) * D + d;
                     float l = bf2f(lam[idx]);
                     m = l * m + (1.0f - l) * bf2f(u[idx]);
                 }
+            }
+            float mp[64];
+            for (int64_t t = 0; t < T && t < 64; ++t) {
+                int64_t idx = ((c * B + b) * T + t) * D + d;
+                mp[t] = m;
+                float l = bf2f(lam[idx]);
+                m = l * m + (1.0f - l) * bf2f(u[idx]);
             }
             for (int64_t t = T - 1; t >= 0; --t) {
                 int64_t idx = ((c * B + b) * T + t) * D + d;
                 float l = bf2f(lam[idx]), uv = bf2f(u[idx]);
                 float dm_t = bf2f(d_m[idx]) + dm_next;
-                float m_prev = (exact && t > 0) ? mp[t] : 0.f; // T>64 gated off by host
+                float m_prev = (t > 0 && t < 64) ? mp[t] : 0.f;
                 if (d_u) d_u[idx] = f2bf(dm_t * (1.0f - l));
                 if (d_lam) d_lam[idx] = f2bf(dm_t * (m_prev - uv));
                 dm_next = dm_t * l;
             }
         }
+        // B4 FIX: propagate carry gradient back to m_init instead of detaching.
+        if (d_m_init) d_m_init[bd] = dm_next;
     }
 }
 void sxpl_launch_dwconv_carry_fwd(const uint16_t* x, const uint16_t* kw, const float* bias,
@@ -1377,10 +1373,10 @@ void sxpl_launch_causal_scan_carry_fwd(const uint16_t* lam, const uint16_t* u, c
     k_causal_scan_carry_fwd<<<blocks, TPB, 0, st>>>(lam, u, m_init, m_out, m_final, C, B, T, D);
 }
 void sxpl_launch_causal_scan_carry_bwd(const uint16_t* d_m, const uint16_t* lam, const uint16_t* u,
-                                       const float* m_init, uint16_t* d_lam, uint16_t* d_u,
+                                       const float* m_init, uint16_t* d_lam, uint16_t* d_u, float* d_m_init,
                                        int64_t C, int64_t B, int64_t T, int64_t D, hipStream_t st) {
     SXPL_LAUNCH_TICK();
     int blocks = (int)min((int64_t)4096, (B * D + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
-    k_causal_scan_carry_bwd<<<blocks, TPB, 0, st>>>(d_m, lam, u, m_init, d_lam, d_u, C, B, T, D);
+    k_causal_scan_carry_bwd<<<blocks, TPB, 0, st>>>(d_m, lam, u, m_init, d_lam, d_u, d_m_init, C, B, T, D);
 }
 } // extern "C"

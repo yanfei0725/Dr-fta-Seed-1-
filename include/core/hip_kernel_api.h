@@ -213,7 +213,7 @@ void sxpl_launch_causal_scan_carry_fwd(const uint16_t* lam, const uint16_t* u, c
                                        uint16_t* m_out, float* m_final,
                                        int64_t C, int64_t B, int64_t T, int64_t D, hipStream_t st);
 void sxpl_launch_causal_scan_carry_bwd(const uint16_t* d_m, const uint16_t* lam, const uint16_t* u,
-                                       const float* m_init, uint16_t* d_lam, uint16_t* d_u,
+                                       const float* m_init, uint16_t* d_lam, uint16_t* d_u, float* d_m_init,
                                        int64_t C, int64_t B, int64_t T, int64_t D, hipStream_t st);
 
 } // extern "C"
