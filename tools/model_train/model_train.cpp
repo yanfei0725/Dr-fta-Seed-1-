@@ -245,7 +245,8 @@ struct Engine {
         free_b = std::max(free_b, free_b2);
         double u = std::max(1.0, (double)B * seg_chunks);
         double e_oa = (pk_oa_u > 0 ? pk_oa_u : 7.5 * 1048576.0) * u * 1.12 + (64ULL << 20);
-        double e_og = (pk_og_u > 0 ? pk_og_u : 8.5 * 1048576.0) * u * 1.12 + (48ULL << 20);
+        // R7-STAGE1: +400MB headroom for the optional Rank-64 LM-head adapter [B*S,V] logits add.
+        double e_og = (pk_og_u > 0 ? pk_og_u : 8.5 * 1048576.0) * u * 1.12 + (448ULL << 20);
         double e_ia = (pk_ia_u > 0 ? pk_ia_u : 22.5 * 1048576.0) * u * 1.12 + (96ULL << 20);
         double e_ig = (pk_ig_b > 0 ? pk_ig_b * 1.08 : 50.0 * 1048576.0) * (double)B + (96ULL << 20);
         size_t oa = (size_t)e_oa, og = (size_t)e_og, ia = (size_t)e_ia, ig = (size_t)e_ig;
@@ -1101,6 +1102,34 @@ int main(int argc, char** argv) {
                 }
                 fflush(stdout);
             }
+            // R7-STAGE1: optional row allowlist for w_lm_adapt_b (format-protocol tokens only).
+            // Zeroes both incoming gradients and updated weights outside the allowlist so BLAPO's
+            // internal state cannot leak format updates into unrelated vocab rows.
+            static const std::vector<int> adapter_rows = []() {
+                std::vector<int> r;
+                const char* e = std::getenv("SXPL_ADAPTER_ROWS");
+                if (!e) return r;
+                std::stringstream ss(e); std::string item;
+                while (std::getline(ss, item, ',')) if (!item.empty()) r.push_back(std::atoi(item.c_str()));
+                return r;
+            }();
+            auto mask_adapter_rows = [&](bool grad_only) {
+                if (adapter_rows.empty()) return;
+                ParamTensor* p = eng.pool->find("w_lm_adapt_b");
+                if (!p || p->shape.size() < 2) return;
+                const int V = (int)p->shape[0], R = (int)p->shape[1];
+                std::vector<bool> allow((size_t)V, false);
+                for (int id : adapter_rows) if (id >= 0 && id < V) allow[(size_t)id] = true;
+                float* dst = grad_only ? p->dw_f32 : p->w_f32;
+                int start = 0;
+                for (int i = 0; i <= V; ++i) {
+                    bool keep = (i < V) ? allow[(size_t)i] : true;
+                    if (keep) {
+                        if (i > start) hipMemsetAsync(dst + (size_t)start * R, 0, (size_t)(i - start) * R * sizeof(float), 0);
+                        start = i + 1;
+                    }
+                }
+            };
             static const bool dbg_sync = (std::getenv("SXPL_DEBUG_SYNC") != nullptr);
             if (dbg_sync) {
                 eng.b->synchronize();
@@ -1110,8 +1139,10 @@ int main(int argc, char** argv) {
             double blapo_ms = 0;
             {
                 auto tb0 = std::chrono::steady_clock::now();
+                mask_adapter_rows(true);
                 eng.opt->set_lr(lrs);
                 eng.opt->step();
+                mask_adapter_rows(false);
                 eng.b->synchronize();
                 if (dbg_sync) {
                     printf("[DBG-SYNC] step=%d BLAPO step kernel DONE, entering refresh_bf16_shadows\n", st);

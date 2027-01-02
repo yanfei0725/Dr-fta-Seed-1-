@@ -56,6 +56,10 @@ inline void build_blapo_for_pool(BlapoOptimizer& opt, TensorPool& pool, int diag
         BlapoGroupConfig::ast_head()
     };
     std::vector<BlapoParamSpec> specs;
+    // R7-STAGE1: optional trainable-parameter allowlist (comma-separated exact names or prefix*).
+    // Frozen params are excluded from BLAPO build entirely, so their weights stay bitwise unchanged.
+    std::string train_only;
+    if (const char* e = std::getenv("SXPL_TRAIN_ONLY")) train_only = e;
     for (auto* p : pool.params()) {
         bool is2d = (p->is_2d && p->shape.size() == 2 && p->shape[0] >= 32 && p->shape[1] >= 32);
         BlapoParamSpec s{};
@@ -68,6 +72,18 @@ inline void build_blapo_for_pool(BlapoOptimizer& opt, TensorPool& pool, int diag
         s.cols = is2d ? (int)p->shape[1] : 0;
         s.k_override = is2d ? 0 : 1024;
         s.requires_grad = true;
+        if (!train_only.empty()) {
+            bool match = false;
+            std::stringstream ss(train_only);
+            std::string item;
+            while (std::getline(ss, item, ',')) {
+                if (item.empty()) continue;
+                if (item.back() == '*') {
+                    if (p->name.rfind(item.substr(0, item.size() - 1), 0) == 0) match = true;
+                } else if (p->name == item) match = true;
+            }
+            s.requires_grad = match;
+        }
         specs.push_back(s);
     }
     opt.load_dll(L"K:\\SXPL4D\\third_party\\snor_local\\blapo_ffi.dll", 8192);
