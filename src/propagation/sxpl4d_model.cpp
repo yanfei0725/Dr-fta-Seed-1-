@@ -538,6 +538,23 @@ static Var compute_slp_logits(const SXPLModel& m, ModelAutograd& ag, Var H_prev_
         return e ? (float)std::atof(e) : 1.0f;
     }();
     Var q_lm_s = (logit_scale == 1.0f) ? q_lm : ag.scale(q_lm, logit_scale);
+    // R6 diagnostic-only stage dump (env SXPL_R6_DIAG_DIR, default off, zero cost in normal runs)
+    static const std::string r6_dir = []() { const char* e = std::getenv("SXPL_R6_DIAG_DIR"); return e ? std::string(e) : std::string(); }();
+    if (!r6_dir.empty() && !ag.enabled) {
+        static int r6_call = 0;
+        int tag = r6_call++;
+        auto dump = [&](const char* nm, Tensor t) {
+            std::string path = r6_dir + "/" + std::to_string(tag) + "_" + nm + ".u16";
+            std::ofstream f(path, std::ios::binary | std::ios::trunc);
+            auto v = ag.b->to_host_vec<uint16_t>(t);
+            if (v.size()) f.write(reinterpret_cast<const char*>(v.data()), (std::streamsize)(v.size() * 2));
+        };
+        dump("v_t", v_t_c.t); dump("r_t", r_t.t); dump("u_slp", u_slp.t);
+        dump("h_slp", h_slp.t); dump("q_lm", q_lm.t);
+        Var lg_chk = ag.linear(ag.reshape(q_lm_s, {B * S, D_tok}), m.p("w_emb"), nullptr);
+        dump("logits", lg_chk.t);
+        return lg_chk;
+    }
     return ag.linear(ag.reshape(q_lm_s, {B * S, D_tok}), m.p("w_emb"), nullptr); // [B*S, V] tied w_emb
 }
 
@@ -1891,10 +1908,14 @@ void SXPLModel::infer_chunk(const Tensor& ids_in_BS, Tensor& H_io, Tensor& pos_i
         // N7: SLP body is strictly per-token (softmax over A nodes, never over S), so only the
         // final token's [B,1,C_ev] slice is needed; this cuts SLP + tied LM-head GEMM by S times.
         int64_t C_ev = ev.v_t.t.shape[2];
+        // R7-FIX: active_len is the number of real tokens in the chunk; the last active
+        // position is active_len-1, NOT S-1. Hardcoding S-1 made every prompt shorter than
+        // S=512 read the padding row (id=1 <pad>), collapsing all inference/generation.
+        int64_t last_pos = std::max<int64_t>(0, std::min<int64_t>(S - 1, (int64_t)active_len - 1));
         Tensor last = scratch_arena.alloc_shape({B, 1, C_ev}, DType::BF16);
         size_t row_bytes = (size_t)C_ev * 2;
         for (int64_t bi = 0; bi < B; ++bi) {
-            size_t off = (size_t)(bi * S + (S - 1)) * row_bytes;
+            size_t off = (size_t)(bi * S + last_pos) * row_bytes;
             b->copy_d2d((char*)last.ptr + bi * row_bytes, (const char*)ev.v_t.t.ptr + off, row_bytes);
         }
         v_slp = ag.constant(last);

@@ -80,7 +80,7 @@ $rocmVer = if (Test-Path $rocmVerFile) { (Get-Content -LiteralPath $rocmVerFile 
 $sha = [System.Security.Cryptography.SHA256]::Create()
 function Hash-Text([string]$s) {
     $b = [System.Text.Encoding]::UTF8.GetBytes($s)
-    return [Convert]::ToHexString($sha.ComputeHash($b))
+    return [BitConverter]::ToString($sha.ComputeHash($b)).Replace("-", "").ToLowerInvariant()
 }
 function Hash-File([string]$p) {
     return (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash
@@ -212,7 +212,7 @@ try {
         }
         "audit" {
             Build-Core
-            foreach ($t in @("e1_route_stats", "e2_ast_stats", "e4_cfd_probe", "n1_sxw_test", "n7_n9_test", "n10_tok_test", "p5_causal_routing", "p5_rational_audit", "n5_n6_test", "n5_boundary_ab", "e5_rational_unify_test", "e5_blapo_synth_test", "e5_blapo_group_diag", "e5_state_boundary_audit", "r0_frozen_audit", "r1_age_probe", "r2_cf_train", "r3_memory_probe")) {
+            foreach ($t in @("e1_route_stats", "e2_ast_stats", "e4_cfd_probe", "n1_sxw_test", "n7_n9_test", "n10_tok_test", "p5_causal_routing", "p5_rational_audit", "n5_n6_test", "n5_boundary_ab", "e5_rational_unify_test", "e5_blapo_synth_test", "e5_blapo_group_diag", "e5_state_boundary_audit", "r0_frozen_audit", "r1_age_probe", "r2_cf_train", "r3_memory_probe", "r6_bottleneck")) {
                 $srcRel = "tools\pos_audit\$t.cpp"
                 if (-not (Test-Path (Join-Path $root $srcRel))) { continue }
                 $o = Build-ExtraObj $srcRel $t

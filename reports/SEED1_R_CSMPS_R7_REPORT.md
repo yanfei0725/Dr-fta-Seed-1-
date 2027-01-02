@@ -1,0 +1,106 @@
+# DRAFTA Seed1-R / R7：答案决策瓶颈定位与修复
+
+- 日期：2027-01-02
+- 起点：CSMPS R0–R5 总览的核心阻塞「事实条件尚未驱动最终答案决策」
+- 基准权重：`runs/v03_round5_b3_dlg25/ckpt/ckpt_step17500.sxw`（44,796,337 参数，只读）
+- 结论先行：**R0–R5 与 P0–P5 中所有依赖自回归推理的结论都被 N7 解码优化的一个索引 bug 污染了。修复后生成坍缩和 0/100 立即恢复，但事实条件驱动答案的能力确实仍未建立；剩余瓶颈已定位到具体数值链路。**
+
+---
+
+## 1. 根因：N7 `last_only` 读错位置（已修复）
+
+`src/propagation/sxpl4d_model.cpp` `infer_chunk()` 的 N7 增量解码路径：
+
+```cpp
+// 修复前（错误）
+size_t off = (size_t)(bi * S + (S - 1)) * row_bytes;
+```
+
+`infer_last_logits_device()` 传入 `active_len = sc + 1`，其中 `sc = cur_fill - 1` 是最后一个真实 token。N7 把 `last_pos` 硬编码为 `S - 1 = 511`，而 `NativeGenerator` 的 chunk buffer 以 `id=1 (<pad>)` 填充，所有短于 512 token 的 prompt 实际读的是 **padding 行的 event state**，不是最后一个真实 token。
+
+修复（`S-1` → `active_len-1`）：
+
+```cpp
+// R7-FIX: active_len is the number of real tokens in the chunk; the last active
+// position is active_len-1, NOT S-1. Hardcoding S-1 made every prompt shorter than
+// S=512 read the padding row (id=1 <pad>), collapsing all inference/generation.
+int64_t last_pos = std::max<int64_t>(0, std::min<int64_t>(S - 1, (int64_t)active_len - 1));
+```
+
+训练路径 `train_step()` 计算全部 S 个位置的 logits，**不受该 bug 影响**；受影响的是 `NativeGenerator::generate()`、`partial_chunk_logits()`、`gpu_sample_topk()` 以及所有调用它们的诊断工具与评测脚本（`r0_frozen_audit`、`r1_age_probe`、`r2_cf_train` 的 `evaluate()`、`r3_memory_probe`、`r4_gen_diag`、`r5_fact_rewrite`、`run_drafta200.py` 等）。
+
+---
+
+## 2. 修复前后对照（同一权重，只读验证）
+
+| 指标 | 修复前（N7 bug 生效） | 修复后（R7-FIX） | 说明 |
+|---|---:|---:|---|
+| `fact_A` / `fact_B` logits L2（R1-AGE ON） | 5.6225 | **15.4284** | 事实替换敏感度 ×2.74 |
+| `fact_A` / `fact_B` logits max_abs | 0.0938 | **0.2422** | ×2.58 |
+| R0 `gen p=0` greedy `rep4` / `distinct1` | 0.9836 / 0.0156 | **0.6721 / 0.1094** | `<pad>` 循环解除 |
+| R0 `gen p=0` sample `rep4` / `distinct1` | 0.9836 / 0.0156 | **0.0000 / 0.7188** | 采样多样性恢复 |
+| DRAFTA-200 A 卷（`ckpt_step17500`） | 0 / 100 | **23 / 100** | 与历史 25/100 一致，确认恢复到 N7 之前行为 |
+| DRAFTA-200 格式合规率 | 0% | **0%** | 未变，真实问题 |
+| R2 baseline 留出 flip | 1 / 27 | 1 / 27 | 未变 |
+| R2 C600 留出 flip | 6 / 27（旧评价下） | **2 / 27**（新评价） | 6 次全为 negation 的结论仍成立，但幅度需按新评价口径修订 |
+| R3 连续记忆 28 任务 | 28 / 28 失败 | 28 / 28 失败 | 未变，真实问题 |
+
+回归全绿：`test_p0` 25/25、`test_model_gates`、`n1_sxw_test`、`n10_tok_test`、`n5_n6_test`、`n7_n9_test`、`e5_rational_unify_test`、`e5_blapo_synth_test` 全部 exit=0。
+
+**重要修订**：N7 之后到 R5 为止，所有以「0/100、`<pad>` 循环、rep4=0.9836、28/28 记忆失败」作为证据的推论，其中「生成坍缩 / 0 分」部分属于该索引 bug，不能继续当作模型能力或架构缺陷的证据。
+
+---
+
+## 3. 修复后仍然存在的真实瓶颈（定量）
+
+通过 `SXPL_R6_DIAG_DIR` 导出 `v_t / r_t / u_slp / h_slp / q_lm / logits` 中间张量，对 `fact_A`（小明住在北京）与 `fact_B`（小明住在上海）做逐阶段 BF16 解码对比：
+
+| 阶段 | 维度 | A 范数 | AB diff L2 | 相对变化 | cos(A,B) |
+|---|---:|---:|---:|---:|---:|
+| `v_t`（Event Encoder 因果态） | 640 | 0.9130 | 0.0112 | 1.23% | +0.99992 |
+| `r_t`（SLP 读出的节点聚合） | 768 | 0.1766 | 0.0030 | 1.70% | +0.99986 |
+| `u_slp` | 1536 | 1.1598 | 0.0199 | 1.72% | +0.99985 |
+| `h_slp`（rational trunk） | 1536 | 2.3667 | 0.0419 | 1.77% | +0.99984 |
+| `q_lm` | 1024 | 141.8574 | 3.4235 | 2.41% | +0.99971 |
+
+输出头几何（`w_emb` 为 tied LM head）：
+
+- `cos(w_emb[5433=北京], w_emb[7020=上海]) = +0.87137` —— 两个答案 token 的判别方向高度平行。
+- `cos(q_lm_A - q_lm_B, w_emb[5433] - w_emb[7020]) = +0.01186` —— **事实差异在 `q_lm` 中的方向与答案 token 的判别方向几乎正交**。
+- `fact_A`: `lg[5433]=1.732 (rank 863)`、`lg[7020]=-0.004 (rank 4418)`；`fact_B`: `1.611 (rank 895)`、`-0.097 (rank 4452)`。A/B 切换只让答案概率差变化 0.029，且两种事实都强烈偏向「北京」。
+- 顶层 token 是 `378(7.648) / 812(7.230) / 408(7.216)`，答案 token 距 top1 约 5.9 logits。
+
+结构性原因（代码级确认）：
+
+1. **单 chunk 内图记忆完全旁路答案读出。** `compute_slp_logits()` 读 `H_prev` 与 `act_prev`（上一 chunk 提交态）。对任何 <512 token 的输入（包括全部 DRAFTA-200 与 R2 事实对），chunk 0 的 `H_prev` = 常量 `node_id_emb`、`act_prev` = 常量 `default_act`。因此 R1 SoftTopK AGE 改变的 `act_idx`（18/128）只作用于**下一个 chunk**，对单 chunk 答案没有路径；`r_t` 只是「固定 128 个节点字典的重新加权」，范数仅 0.1766（`v_t` 为 0.9130）。
+2. **输出格式 OOD。** 训练语料 `<a><ans>` 后接自由中文回答，从未以「单个选项字母 + `<end>`」为目标。DRAFTA-200 输出恒为 `C.D.C.D.C.D.`，首 token 100% 为 C，属于把题面当列表续写，不是条件答题。
+3. **反事实监督被表面线索劫持。** R2 的 30 组严格配对只让模型学到 `negation`（600 步 6/6 全为否定类），实体/数字/属性/关系/模板均为 0；`cos(g_LM, g_CF) = -0.2578` 说明与语言建模梯度存在真实冲突。
+
+---
+
+## 4. 如何解决（单变量顺序，不做扩容、不直接长程训练）
+
+### 已执行：R7-FIX 推理位置修复
+消除 0/100 与 `<pad>` 循环的假性能力坍缩，恢复真实评测基线 23/100。所有后续诊断必须基于修复后的工具链。
+
+### 下一步 1：R7-FORMAT 格式对齐（零架构改动、零新增参数）
+在原生 `<u>…<a><ans>` 协议下构造 MCQ SFT：目标为单个选项字母 + `<end>`，四个选项顺序全排列且 gold 字母均衡，同时混入等比例自由问答防止残留能力退化。单变量验收：格式合规率 0% → ≥95%，选项位置偏置（C 占比）回到 ~25%。**不要把这个当作能力恢复**：P1 已证明格式训练有效但任务学习失败。
+
+### 下一步 2：R7-COND 用一次决定性过拟合探针判定「架构 vs 数据/目标」
+在修复后的推理上，对 30 组严格 token 对齐反事实配对做**纯答案 token CE、高学习率、200 步**的过拟合探针（不使用 `L_cf`/`L_sens`，避免否定词捷径）：
+
+- 若 30 组训练配对都无法拟合 → 是**架构梯度瓶颈**，执行「同 chunk 因果图读出」：让 `compute_slp_logits()` 读出当前 chunk 的因果事件增强节点态，而不是延迟一 chunk 的常量 `H_prev`，使 R1 AGE/AST 路由真正进入单 chunk 答案路径（零新增参数，保持 Train/Eval/Infer 逐位一致）。
+- 若 30 组可拟合但留出 27 组不泛化 → 是**数据多样性与目标问题**：扩展严格原子 token 对齐的实体绑定数据（多实体 × 多模板 × 多干扰），并保持选项顺序置换，不叠加七项损失。
+- 若两者都通过仍无法对齐 `q_lm` 与答案 token 方向，再考虑**低秩 untied 输出头适配器**（rank 64，+1.6M 参数），把 tied `w_emb` 的输入语义与分类原型解耦；此项会改变参数量，需单独确认。
+
+### 停止条件（沿用 CSMPS）
+未通过 R7-FORMAT 与 R7-COND 之前，不启动长程训练，不扩容到 256M，不把七项损失同时打开，不合并 P1/P2 独立分支。`ckpt_step17500.sxw` 与 `Seed1-ORIG` 保持只读。
+
+---
+
+## 5. 本次改动文件
+
+- `src/propagation/sxpl4d_model.cpp`：`infer_chunk()` `last_pos` 修复；`compute_slp_logits()` 新增默认关闭的 `SXPL_R6_DIAG_DIR` 中间张量只读 dump（正常训练零开销）。
+- `scripts/build.ps1`：兼容 Windows PowerShell 5.1 的 `[BitConverter]::ToString` 哈希实现；audit 工具列表加入 `r6_bottleneck`。
+- `tools/pos_audit/r6_bottleneck.cpp`：R6 输出头/中间张量只读探针，新增 `SXPL_R6_DUMP_EMB` 导出 `w_emb` 与 logits。
+- `reports/SEED1_R_CSMPS_R7_REPORT.md`：本报告。
