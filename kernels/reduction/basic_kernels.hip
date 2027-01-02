@@ -425,13 +425,25 @@ __global__ void k_causal_scan_bwd_impl(const uint16_t* d_m, const uint16_t* lam,
     int64_t BD = B * D;
     for (; bd < BD; bd += stride) {
         int64_t b = bd / D, d = bd % D;
+        // N6: replay the FP32 forward recurrence so d_lam uses the exact unquantized m_{t-1}
+        // (fwd keeps m in FP32 registers and writes BF16 m_out; old bwd read BF16 m_out[idx-D]).
+        float mp[64];
+        float m_f = 0.f;
+        bool exact = (T <= 64);
+        if (exact) {
+            for (int64_t t = 0; t < T; ++t) {
+                int64_t idx = (b * T + t) * D + d;
+                mp[t] = m_f;
+                m_f = bf2f(lam[idx]) * m_f + (1.0f - bf2f(lam[idx])) * bf2f(u[idx]);
+            }
+        }
         float dm_next = 0.f;
         for (int64_t t = T - 1; t >= 0; --t) {
             int64_t idx = (b * T + t) * D + d;
             float l = bf2f(lam[idx]);
             float uv = bf2f(u[idx]);
             float dm_t = bf2f(d_m[idx]) + dm_next;
-            float m_prev = (t > 0) ? bf2f(m_out[idx - D]) : 0.0f;
+            float m_prev = exact ? (t > 0 ? mp[t] : 0.0f) : ((t > 0) ? bf2f(m_out[idx - D]) : 0.0f);
             if (d_u) d_u[idx] = f2bf(dm_t * (1.0f - l));
             if (d_lam) d_lam[idx] = f2bf(dm_t * (m_prev - uv));
             dm_next = dm_t * l;
@@ -621,6 +633,86 @@ __global__ void k_dual_update_bwd(const uint16_t* __restrict__ gS, const uint16_
     }
 }
 } // namespace
+
+// E4 CFD: counterfactual dependency margin loss on paired answer positions.
+// Rows [0,P) and [B/2,B/2+P) share the same question template with swapped facts and target answers yA/yB.
+// L = mean_p [ max(0, m - (logP(yA|cA) - logP(yA|cB))) + max(0, m - (logP(yB|cB) - logP(yB|cA))) ]
+__global__ void k_pair_cfd_loss(const uint16_t* logits, const int32_t* targets, int B, int S, int V,
+                                int P_half, int slot, float margin, float gscale,
+                                float* loss_out, uint16_t* dlogits) {
+    __shared__ float sM[TPB], sS[TPB];
+    int p = blockIdx.x;
+    if (p >= P_half) return;
+    int tid = threadIdx.x;
+    const uint16_t* LA = logits + (int64_t)p * S * V + (int64_t)slot * V;
+    const uint16_t* LB = logits + (int64_t)(p + B / 2) * S * V + (int64_t)slot * V;
+    uint16_t* dLA = dlogits + (int64_t)p * S * V + (int64_t)slot * V;
+    uint16_t* dLB = dlogits + (int64_t)(p + B / 2) * S * V + (int64_t)slot * V;
+    int yA = targets[p * S + slot], yB = targets[(p + B / 2) * S + slot];
+    if (yA < 0 || yA >= V || yB < 0 || yB >= V) return;
+    float mxA = -1e30f, mxB = -1e30f;
+    for (int v = tid; v < V; v += blockDim.x) {
+        mxA = fmaxf(mxA, bf2f(LA[v])); mxB = fmaxf(mxB, bf2f(LB[v]));
+    }
+    sM[tid] = mxA; sS[tid] = mxB;
+    __syncthreads();
+    for (int k = TPB / 2; k > 0; k >>= 1) {
+        if (tid < k) { sM[tid] = fmaxf(sM[tid], sM[tid + k]); sS[tid] = fmaxf(sS[tid], sS[tid + k]); }
+        __syncthreads();
+    }
+    mxA = sM[0]; mxB = sS[0];
+    float sumA = 0.f, sumB = 0.f;
+    for (int v = tid; v < V; v += blockDim.x) {
+        sumA += expf(bf2f(LA[v]) - mxA); sumB += expf(bf2f(LB[v]) - mxB);
+    }
+    sM[tid] = sumA; sS[tid] = sumB;
+    __syncthreads();
+    for (int k = TPB / 2; k > 0; k >>= 1) {
+        if (tid < k) { sM[tid] += sM[tid + k]; sS[tid] += sS[tid + k]; }
+        __syncthreads();
+    }
+    float lseA = mxA + logf(sM[0]), lseB = mxB + logf(sS[0]);
+    float d1 = (bf2f(LA[yA]) - lseA) - (bf2f(LB[yA]) - lseB);
+    float d2 = (bf2f(LB[yB]) - lseB) - (bf2f(LA[yB]) - lseA);
+    float a1 = (d1 < margin) ? 1.f : 0.f, a2 = (d2 < margin) ? 1.f : 0.f;
+    if (tid == 0) atomicAdd(loss_out, (a1 * (margin - d1) + a2 * (margin - d2)) / (float)(2 * P_half));
+    for (int v = tid; v < V; v += blockDim.x) {
+        float pa = expf(bf2f(LA[v]) - lseA), pb = expf(bf2f(LB[v]) - lseB);
+        float ia = (v == yA) ? 1.f : 0.f, ib = (v == yB) ? 1.f : 0.f;
+        dLA[v] = f2bf(gscale * (a1 * (pa - ia) + a2 * (ib - pa)));
+        dLB[v] = f2bf(gscale * (a1 * (ia - pb) + a2 * (pb - ib)));
+    }
+}
+
+// E3 conditional stability: overflow-only penalty on per-batch-row state L2 norm.
+__global__ void k_stable_overflow_fwd(const uint16_t* H, float* loss_out, float* factor_out,
+                                      int B, int64_t M, float r_max) {
+    __shared__ float sm[TPB];
+    int b = blockIdx.x;
+    const uint16_t* hb = H + (int64_t)b * M;
+    float s = 0.f;
+    for (int64_t i = threadIdx.x; i < M; i += blockDim.x) { float x = bf2f(hb[i]); s += x * x; }
+    sm[threadIdx.x] = s;
+    __syncthreads();
+    for (int k = TPB / 2; k > 0; k >>= 1) {
+        if (threadIdx.x < k) sm[threadIdx.x] += sm[threadIdx.x + k];
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) {
+        float norm = sqrtf(sm[0]);
+        float ex = fmaxf(0.f, norm - r_max);
+        atomicAdd(loss_out, ex * ex / (float)B);
+        factor_out[b] = norm > 1e-6f ? ex / norm : 0.f;
+    }
+}
+__global__ void k_stable_overflow_bwd(const uint16_t* H, const float* factor, uint16_t* dH,
+                                      int B, int64_t M, float gscale) {
+    int b = blockIdx.x;
+    float c = 2.f * gscale * factor[b];
+    const uint16_t* hb = H + (int64_t)b * M;
+    uint16_t* db = dH + (int64_t)b * M;
+    for (int64_t i = threadIdx.x; i < M; i += blockDim.x) db[i] = f2bf(c * bf2f(hb[i]));
+}
 
 extern "C" {
 void sxpl_launch_scatter_cols(const uint16_t* src, uint16_t* dst, int64_t M, int64_t src_w, int64_t dst_stride, int64_t dst_off, hipStream_t st) {
@@ -892,5 +984,327 @@ void sxpl_launch_dual_update_bwd(const uint16_t* gS, const uint16_t* gF,
     int blocks = (int)min((int64_t)512, M > 0 ? M : 1);
     k_dual_update_bwd<<<blocks, 256, 0, st>>>(gS, gF, S_old, F_old, h_k, pre, v_split, a_slow, a_fast,
                                               dS, dF, dhk, dpre, dw_v, dw_as, dw_af, (int)M, (int)D);
+}
+// E1 DAR: L = -lam_util * mean(p*util) + lam_cov * mean(p^2) + lam_budget * (mean_b(p^2) - 1/A)^2
+// dL/dp = (-lam_util*util + 2*lam_cov*p + 4*lam_budget*(mean_b(p^2)-1/A)*p) / (B*N)
+__global__ void k_dar_route_loss(const uint16_t* __restrict__ p, const uint16_t* __restrict__ util, int B, int N,
+                                 float lam_util, float lam_cov, float lam_budget, float target_p2,
+                                 float* __restrict__ loss_out, uint16_t* __restrict__ dp_out) {
+    int b = blockIdx.x;
+    __shared__ float sm[TPB], sp[TPB];
+    float acc_lu = 0.f, acc_p2 = 0.f;
+    for (int i = threadIdx.x; i < N; i += blockDim.x) {
+        int64_t idx = (int64_t)b * N + i;
+        float pv = bf2f(p[idx]), uv = bf2f(util[idx]);
+        acc_lu += pv * uv;
+        acc_p2 += pv * pv;
+    }
+    sm[threadIdx.x] = acc_lu; sp[threadIdx.x] = acc_p2;
+    __syncthreads();
+    for (int s = TPB / 2; s > 0; s >>= 1) {
+        if (threadIdx.x < s) { sm[threadIdx.x] += sm[threadIdx.x + s]; sp[threadIdx.x] += sp[threadIdx.x + s]; }
+        __syncthreads();
+    }
+    float diff = sp[0] - target_p2; // sum_i p_i^2; target 1/A
+    if (threadIdx.x == 0) {
+        float loss_b = -lam_util * (sm[0] / (float)N) + lam_cov * (sp[0] / (float)N) + lam_budget * diff * diff;
+        atomicAdd(loss_out, loss_b / (float)B);
+    }
+    for (int i = threadIdx.x; i < N; i += blockDim.x) {
+        int64_t idx = (int64_t)b * N + i;
+        float pv = bf2f(p[idx]), uv = bf2f(util[idx]);
+        float dp = (-lam_util * uv + 2.f * lam_cov * pv) / (float)(B * N)
+                   + 4.f * lam_budget * diff * pv / (float)B;
+        dp_out[idx] = f2bf(dp);
+    }
+}
+void sxpl_launch_dar_route_loss(const uint16_t* p, const uint16_t* util, int B, int N,
+                                float lam_util, float lam_cov, float lam_budget, float target_p2,
+                                float* loss_out, uint16_t* dp_out, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    k_dar_route_loss<<<B, TPB, 0, st>>>(p, util, B, N, lam_util, lam_cov, lam_budget, target_p2, loss_out, dp_out);
+}
+void sxpl_launch_stable_overflow_fwd(const uint16_t* H, float* loss_out, float* factor_out, int B, int64_t M, float r_max, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    k_stable_overflow_fwd<<<B, TPB, 0, st>>>(H, loss_out, factor_out, B, M, r_max);
+}
+void sxpl_launch_stable_overflow_bwd(const uint16_t* H, const float* factor, uint16_t* dH, int B, int64_t M, float gscale, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    k_stable_overflow_bwd<<<B, TPB, 0, st>>>(H, factor, dH, B, M, gscale);
+}
+void sxpl_launch_pair_cfd_loss(const uint16_t* logits, const int32_t* targets, int B, int S, int V,
+                               int P_half, int slot, float margin, float gscale,
+                               float* loss_out, uint16_t* dlogits, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    k_pair_cfd_loss<<<P_half, TPB, 0, st>>>(logits, targets, B, S, V, P_half, slot, margin, gscale, loss_out, dlogits);
+}
+
+// N8/N9: GPU Top-K sampling. Single CTA, 256 threads.
+// Phase 1: validity check + repetition penalty (over prompt+generated history when enabled) -> scratch_f32[V].
+// Phase 2: iterative block-wide argmax for top_k candidates (ties resolved to lowest id).
+// Phase 3: temperature softmax + inverse-CDF sampling with host-provided u01; only out_id[0] is copied D2H.
+__global__ void k_topk_sample_bf16(const uint16_t* logits_bf16, float* scratch_f32, const int32_t* hist,
+                                   int hist_len, float rep_pen, int rep_win, float temperature, int top_k,
+                                   float u01, int32_t* out_id, int V, int32_t* dbg_id = nullptr, float* dbg_val = nullptr) {
+    constexpr int NT = TPB;
+    constexpr int NW = NT / 32;
+    __shared__ float wmax[NW];
+    __shared__ int widx[NW];
+    __shared__ int top_id[256];
+    __shared__ float top_val[256];
+    const int tid = threadIdx.x;
+    const int lane = tid & 31;
+    const int warp = tid >> 5;
+    int h0 = (rep_win > 0 && hist_len > rep_win) ? (hist_len - rep_win) : 0;
+    int hlen = hist_len - h0;
+    // Phase 1: sanitize + repetition penalty
+    for (int v = tid; v < V; v += NT) {
+        float x = bf2f(logits_bf16[v]);
+        if (!isfinite(x)) x = -1.0e30f;
+        if (rep_pen > 0.f && hist && hlen > 0) {
+            for (int hi = h0; hi < hist_len; ++hi) {
+                if (hist[hi] == v) { x = (x > 0.f) ? (x / rep_pen) : (x * rep_pen); break; }
+            }
+        }
+        scratch_f32[v] = x;
+    }
+    __syncthreads();
+    int kk = top_k < 256 ? top_k : 256;
+    if (kk < 1) kk = 1;
+    for (int k = 0; k < kk; ++k) {
+        float best_v = -1.0e31f;
+        int best_i = V;
+        for (int v = tid; v < V; v += NT) {
+            float x = scratch_f32[v];
+            if (x > best_v || (x == best_v && v < best_i)) { best_v = x; best_i = v; }
+        }
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            float ov = __shfl_down_sync(0xffffffffull, best_v, off);
+            int oi = __shfl_down_sync(0xffffffffull, best_i, off);
+            if ((ov > best_v) || (ov == best_v && oi < best_i)) { best_v = ov; best_i = oi; }
+        }
+        if (lane == 0) { wmax[warp] = best_v; widx[warp] = best_i; }
+        __syncthreads();
+        if (tid == 0) {
+            float bv = -1.0e31f; int bi = V;
+            for (int w = 0; w < NW; ++w) {
+                if (wmax[w] > bv || (wmax[w] == bv && widx[w] < bi)) { bv = wmax[w]; bi = widx[w]; }
+            }
+            top_id[k] = bi; top_val[k] = bv;
+            if (bi < V) scratch_f32[bi] = -1.0e31f;
+        }
+        __syncthreads();
+    }
+    if (tid == 0) {
+        float mx = top_val[0] / temperature;
+        float sum = 0.0f;
+        for (int k = 0; k < kk; ++k) sum += expf(top_val[k] / temperature - mx);
+        float u = u01 * sum;
+        float acc = 0.0f;
+        int chosen = top_id[0];
+        for (int k = 0; k < kk; ++k) {
+            acc += expf(top_val[k] / temperature - mx);
+            if (u <= acc) { chosen = top_id[k]; break; }
+        }
+        out_id[0] = chosen;
+        if (dbg_id) { for (int k = 0; k < 8; ++k) { dbg_id[k] = top_id[k]; dbg_val[k] = top_val[k]; } }
+    }
+}
+void sxpl_launch_topk_sample(const uint16_t* logits_bf16, float* scratch_f32, const int32_t* hist,
+                             int hist_len, float rep_pen, int rep_win, float temperature, int top_k,
+                             float u01, int32_t* out_id, int V, hipStream_t st,
+                             int32_t* dbg_id, float* dbg_val) {
+    SXPL_LAUNCH_TICK();
+    k_topk_sample_bf16<<<1, TPB, 0, st>>>(logits_bf16, scratch_f32, hist, hist_len, rep_pen, rep_win,
+                                          temperature, top_k, u01, out_id, V, dbg_id, dbg_val);
+}
+
+// ---- N5 Event Encoder Carry State ----
+__global__ void k_dwconv_carry_fwd(const uint16_t* x, const uint16_t* kw, const float* bias,
+                                   const uint16_t* tail_in, uint16_t* out, uint16_t* tail_out,
+                                   int64_t C, int64_t B, int64_t T, int64_t D, int Kw, int dil) {
+    int64_t idx = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    int64_t stride = (int64_t)gridDim.x * blockDim.x;
+    int64_t total = C * B * T * D;
+    int tw = (Kw - 1) * dil;
+    for (; idx < total; idx += stride) {
+        int64_t d = idx % D;
+        int64_t tmp = idx / D;
+        int64_t t = tmp % T; tmp /= T;
+        int64_t b = tmp % B; int64_t c = tmp / B;
+        float acc = bias[d];
+        for (int j = 0; j < Kw; ++j) {
+            int64_t ti = t - (int64_t)(Kw - 1 - j) * dil;
+            float xv;
+            if (ti >= 0) xv = bf2f(x[((c * B + b) * T + ti) * D + d]);
+            else if (c > 0 && ti >= -tw) xv = bf2f(x[(((c - 1) * B + b) * T + (T + ti)) * D + d]);
+            else xv = (c == 0 && ti >= -tw) ? bf2f(tail_in[(b * tw + (ti + tw)) * D + d]) : 0.f;
+            acc += bf2f(kw[d * Kw + j]) * xv;
+        }
+        out[idx] = f2bf(acc);
+    }
+    int64_t tail_total = B * tw * D;
+    if (blockIdx.x == 0) {
+        for (int64_t i = threadIdx.x; i < tail_total; i += blockDim.x) {
+            int64_t d = i % D;
+            int64_t tmp = i / D;
+            int64_t j = tmp % tw; int64_t b = tmp / tw;
+            int64_t ti = T - tw + j;
+            uint16_t v = (ti >= 0) ? x[(((C - 1) * B + b) * T + ti) * D + d]
+                                   : tail_in[(b * tw + (ti + tw)) * D + d];
+            tail_out[i] = v;
+        }
+    }
+}
+__global__ void k_dwconv_carry_dx(const uint16_t* dy, const uint16_t* kw, uint16_t* dx,
+                                  int64_t C, int64_t B, int64_t T, int64_t D, int Kw, int dil) {
+    int64_t idx = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    int64_t stride = (int64_t)gridDim.x * blockDim.x;
+    int64_t total = C * B * T * D;
+    for (; idx < total; idx += stride) {
+        int64_t d = idx % D;
+        int64_t tmp = idx / D;
+        int64_t t = tmp % T; tmp /= T;
+        int64_t b = tmp % B; int64_t c = tmp / B;
+        float acc = 0.f;
+        for (int j = 0; j < Kw; ++j) {
+            int64_t tj = t + (int64_t)(Kw - 1 - j) * dil;
+            if (tj < T) acc += bf2f(kw[d * Kw + j]) * bf2f(dy[((c * B + b) * T + tj) * D + d]);
+        }
+        dx[idx] = f2bf(acc);
+    }
+}
+__global__ void k_dwconv_carry_dkw(const uint16_t* dy, const uint16_t* x, const uint16_t* tail_in,
+                                   float* dkw, float* db, int64_t C, int64_t B, int64_t T, int64_t D,
+                                   int Kw, int dil) {
+    int64_t d = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (d >= D) return;
+    int nb = gridDim.y;
+    int64_t rows = C * B * T;
+    int64_t rpb = (rows + nb - 1) / nb;
+    int64_t r0 = (int64_t)blockIdx.y * rpb;
+    int64_t r1 = min(rows, r0 + rpb);
+    int tw = (Kw - 1) * dil;
+    float acc_kw[16];
+    for (int j = 0; j < 16; ++j) acc_kw[j] = 0.f;
+    float acc_b = 0.f;
+    for (int64_t r = r0; r < r1; ++r) {
+        int64_t tmp = r / T; int64_t t = r % T;
+        int64_t b = tmp % B; int64_t c = tmp / B;
+        float dyv = bf2f(dy[r * D + d]);
+        acc_b += dyv;
+        for (int j = 0; j < Kw; ++j) {
+            int64_t ti = t - (int64_t)(Kw - 1 - j) * dil;
+            float xv;
+            if (ti >= 0) xv = bf2f(x[r * D - t * D + ti * D + d]);
+            else if (c > 0 && ti >= -tw) xv = bf2f(x[(((c - 1) * B + b) * T + (T + ti)) * D + d]);
+            else xv = (c == 0 && ti >= -tw) ? bf2f(tail_in[(b * tw + (ti + tw)) * D + d]) : 0.f;
+            acc_kw[j] += dyv * xv;
+        }
+    }
+    for (int j = 0; j < Kw; ++j) atomicAdd(&dkw[d * Kw + j], acc_kw[j]);
+    atomicAdd(&db[d], acc_b);
+}
+__global__ void k_causal_scan_carry_fwd(const uint16_t* lam, const uint16_t* u, const float* m_init,
+                                        uint16_t* m_out, float* m_final,
+                                        int64_t C, int64_t B, int64_t T, int64_t D) {
+    int64_t bd = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    int64_t stride = (int64_t)gridDim.x * blockDim.x;
+    int64_t BD = B * D;
+    for (; bd < BD; bd += stride) {
+        int64_t b = bd / D, d = bd % D;
+        float m = m_init[bd];
+        for (int64_t c = 0; c < C; ++c) {
+            for (int64_t t = 0; t < T; ++t) {
+                int64_t idx = ((c * B + b) * T + t) * D + d;
+                float l = bf2f(lam[idx]);
+                m = l * m + (1.0f - l) * bf2f(u[idx]);
+                m_out[idx] = f2bf(m);
+            }
+        }
+        m_final[bd] = m;
+    }
+}
+__global__ void k_causal_scan_carry_bwd(const uint16_t* d_m, const uint16_t* lam, const uint16_t* u,
+                                        const float* m_init, uint16_t* d_lam, uint16_t* d_u,
+                                        int64_t C, int64_t B, int64_t T, int64_t D) {
+    int64_t bd = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    int64_t stride = (int64_t)gridDim.x * blockDim.x;
+    int64_t BD = B * D;
+    for (; bd < BD; bd += stride) {
+        int64_t b = bd / D, d = bd % D;
+        float ms[32];
+        float m = m_init[bd];
+        for (int64_t c = 0; c < C && c < 32; ++c) {
+            ms[c] = m;
+            for (int64_t t = 0; t < T; ++t) {
+                int64_t idx = ((c * B + b) * T + t) * D + d;
+                float l = bf2f(lam[idx]);
+                m = l * m + (1.0f - l) * bf2f(u[idx]);
+            }
+        }
+        // Detach carry gradient at the start of the step (T-BPTT cut).
+        float dm_next = 0.f;
+        for (int64_t c = C - 1; c >= 0 && c < 32; --c) {
+            m = ms[c];
+            float mp[64];
+            bool exact = (T <= 64);
+            if (exact) {
+                for (int64_t t = 0; t < T; ++t) {
+                    int64_t idx = ((c * B + b) * T + t) * D + d;
+                    mp[t] = m;
+                    float l = bf2f(lam[idx]);
+                    m = l * m + (1.0f - l) * bf2f(u[idx]);
+                }
+            }
+            for (int64_t t = T - 1; t >= 0; --t) {
+                int64_t idx = ((c * B + b) * T + t) * D + d;
+                float l = bf2f(lam[idx]), uv = bf2f(u[idx]);
+                float dm_t = bf2f(d_m[idx]) + dm_next;
+                float m_prev = (exact && t > 0) ? mp[t] : 0.f; // T>64 gated off by host
+                if (d_u) d_u[idx] = f2bf(dm_t * (1.0f - l));
+                if (d_lam) d_lam[idx] = f2bf(dm_t * (m_prev - uv));
+                dm_next = dm_t * l;
+            }
+        }
+    }
+}
+void sxpl_launch_dwconv_carry_fwd(const uint16_t* x, const uint16_t* kw, const float* bias,
+                                  const uint16_t* tail_in, uint16_t* out, uint16_t* tail_out,
+                                  int64_t C, int64_t B, int64_t T, int64_t D, int Kw, int dil, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int64_t n = C * B * T * D;
+    int blocks = (int)min((int64_t)4096, (n + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_dwconv_carry_fwd<<<blocks, TPB, 0, st>>>(x, kw, bias, tail_in, out, tail_out, C, B, T, D, Kw, dil);
+}
+void sxpl_launch_dwconv_carry_dx(const uint16_t* dy, const uint16_t* kw, uint16_t* dx,
+                                 int64_t C, int64_t B, int64_t T, int64_t D, int Kw, int dil, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int64_t n = C * B * T * D;
+    int blocks = (int)min((int64_t)4096, (n + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_dwconv_carry_dx<<<blocks, TPB, 0, st>>>(dy, kw, dx, C, B, T, D, Kw, dil);
+}
+void sxpl_launch_dwconv_carry_dkw(const uint16_t* dy, const uint16_t* x, const uint16_t* tail_in,
+                                  float* dkw, float* db, int64_t C, int64_t B, int64_t T, int64_t D,
+                                  int Kw, int dil, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int64_t nb = C * B; if (nb > 256) nb = 256;
+    dim3 grid((unsigned)((D + TPB - 1) / TPB), (unsigned)nb);
+    k_dwconv_carry_dkw<<<grid, TPB, 0, st>>>(dy, x, tail_in, dkw, db, C, B, T, D, Kw, dil);
+}
+void sxpl_launch_causal_scan_carry_fwd(const uint16_t* lam, const uint16_t* u, const float* m_init,
+                                       uint16_t* m_out, float* m_final,
+                                       int64_t C, int64_t B, int64_t T, int64_t D, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int blocks = (int)min((int64_t)4096, (B * D + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_causal_scan_carry_fwd<<<blocks, TPB, 0, st>>>(lam, u, m_init, m_out, m_final, C, B, T, D);
+}
+void sxpl_launch_causal_scan_carry_bwd(const uint16_t* d_m, const uint16_t* lam, const uint16_t* u,
+                                       const float* m_init, uint16_t* d_lam, uint16_t* d_u,
+                                       int64_t C, int64_t B, int64_t T, int64_t D, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    int blocks = (int)min((int64_t)4096, (B * D + TPB - 1) / TPB); if (blocks < 1) blocks = 1;
+    k_causal_scan_carry_bwd<<<blocks, TPB, 0, st>>>(d_m, lam, u, m_init, d_lam, d_u, C, B, T, D);
 }
 } // extern "C"

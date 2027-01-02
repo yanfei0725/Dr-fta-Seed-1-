@@ -3,6 +3,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <algorithm>
+#include <queue>
 
 namespace sxpl {
 
@@ -129,49 +130,100 @@ void Tokenizer::load(const std::string& bpe_file_path) {
     for (int i = 0; i < (int)specials.size(); ++i) {
         if (!specials[i].empty()) { order.push_back(i); special_tokens_.push_back(specials[i]); special_ids_sorted_.push_back(i); }
     }
-    std::sort(order.begin(), order.end(), [this](int a, int b) { return special_tokens_[a].size() > special_tokens_[b].size(); });
+    std::sort(order.begin(), order.end(), [&specials](int a, int b) { return specials[a].size() > specials[b].size(); });
     std::vector<std::string> st; std::vector<int32_t> si;
     for (int idx : order) { st.push_back(special_tokens_[idx]); si.push_back(special_ids_sorted_[idx]); }
     special_tokens_ = st; special_ids_sorted_ = si;
     if (vocab_size_ <= 0) vocab_size_ = (int)id_to_token_.size();
+    validate_layout();
 }
 
+void Tokenizer::validate_layout() const {
+    if (vocab_size_ <= 0 || (int)id_to_token_.size() != vocab_size_)
+        throw std::runtime_error("Tokenizer layout: vocab_size mismatch");
+    for (int i = 0; i < vocab_size_; ++i) {
+        if (id_to_token_[i].empty()) throw std::runtime_error("Tokenizer layout: hole at id " + std::to_string(i));
+    }
+    if ((int)token_to_id_.size() != vocab_size_)
+        throw std::runtime_error("Tokenizer layout: duplicate token string in vocab");
+    for (int i = 0; i < 16; ++i) {
+        if (id_to_token_[i].empty()) throw std::runtime_error("Tokenizer layout: missing special id " + std::to_string(i));
+    }
+    std::vector<std::string> probes = {
+        "Hello, world!", "123 456 789", "北京上海广州", "中文 English 混合 42",
+        "!@#$%^&*()_+-=[]{}|;:',.<>/?~`", "\n\t  ", "😀🎉", "<u><a><ans><end>"
+    };
+    for (const auto& s : probes) {
+        auto ids = encode(s);
+        auto dec = decode(ids, false);
+        if (dec != s) throw std::runtime_error("Tokenizer layout: roundtrip failed on probe: " + s);
+    }
+}
+
+// N12: priority-queue BPE with doubly linked adjacency. Exact same merge semantics as the
+// original lowest-rank-per-round scan (all occurrences of the global min rank merged left-to-right),
+// but each merge only updates its two neighbor pairs instead of rescanning the whole word.
 std::vector<int32_t> Tokenizer::bpe_word(const std::string& raw) const {
-    std::vector<std::string> syms;
-    syms.reserve(raw.size());
-    for (unsigned char c : raw) syms.push_back(byte_to_utf8_[c]);
-    if (syms.empty()) return {};
-    while (syms.size() > 1) {
-        int best_rank = -1;
-        for (size_t i = 0; i + 1 < syms.size(); ++i) {
-            auto it = merge_rank_.find(syms[i] + "\x1e" + syms[i + 1]);
-            if (it != merge_rank_.end()) {
-                int r = it->second;
-                if (best_rank < 0 || r < best_rank) best_rank = r;
-            }
+    int n = (int)raw.size();
+    if (n == 0) return {};
+    std::vector<std::string> syms((size_t)n);
+    for (int i = 0; i < n; ++i) syms[(size_t)i] = byte_to_utf8_[(unsigned char)raw[(size_t)i]];
+    std::vector<int> prev(n), next(n), alive(n, 1);
+    for (int i = 0; i < n; ++i) { prev[(size_t)i] = i - 1; next[(size_t)i] = (i + 1 < n) ? i + 1 : -1; }
+    std::vector<int> ver(n, 0);
+    struct Item { int rank, pos, v; bool operator<(const Item& o) const { return rank > o.rank; } }; // min-heap
+    std::priority_queue<Item> pq;
+    auto pair_rank = [&](int a, int b) -> int {
+        if (a < 0 || b < 0) return -1;
+        auto it = merge_rank_.find(syms[(size_t)a] + "\x1e" + syms[(size_t)b]);
+        return it == merge_rank_.end() ? -1 : it->second;
+    };
+    auto push_pair = [&](int a, int b) {
+        int r = pair_rank(a, b);
+        if (r >= 0) pq.push({r, a, ver[(size_t)a]});
+    };
+    for (int i = 0; i + 1 < n; ++i) push_pair(i, i + 1);
+    while (!pq.empty()) {
+        Item top = pq.top(); pq.pop();
+        if (ver[(size_t)top.pos] != top.v || !alive[(size_t)top.pos]) continue;
+        int p = top.pos, q = next[(size_t)p];
+        if (q < 0 || pair_rank(p, q) != top.rank) continue;
+        int target_rank = top.rank;
+        // Merge all adjacent pairs with this exact rank, left-to-right in the current symbol sequence.
+        std::vector<std::pair<int,int>> merges;
+        int cur = 0;
+        while (cur >= 0) {
+            int nx = next[(size_t)cur];
+            if (nx < 0) break;
+            if (pair_rank(cur, nx) == target_rank) {
+                merges.push_back({cur, nx});
+                cur = next[(size_t)nx];
+            } else cur = nx;
         }
-        if (best_rank < 0) break;
-        std::vector<std::string> next;
-        next.reserve(syms.size());
-        for (size_t i = 0; i < syms.size();) {
-            if (i + 1 < syms.size()) {
-                auto it = merge_rank_.find(syms[i] + "\x1e" + syms[i + 1]);
-                if (it != merge_rank_.end() && it->second == best_rank) {
-                    next.push_back(syms[i] + syms[i + 1]);
-                    i += 2;
-                    continue;
-                }
-            }
-            next.push_back(syms[i]);
-            ++i;
+        for (auto [a, b] : merges) {
+            int pa = prev[(size_t)a], nb = next[(size_t)b];
+            syms[(size_t)a] += syms[(size_t)b];
+            alive[(size_t)b] = 0;
+            next[(size_t)a] = nb;
+            if (nb >= 0) prev[(size_t)nb] = a;
+            ++ver[(size_t)a];
+            if (pa >= 0) ++ver[(size_t)pa];
+            if (pa >= 0) push_pair(pa, a);
+            push_pair(a, nb);
         }
-        syms.swap(next);
     }
     std::vector<int32_t> out;
-    out.reserve(syms.size());
-    for (const auto& s : syms) {
-        auto it = token_to_id_.find(s);
-        out.push_back(it != token_to_id_.end() ? it->second : 0);
+    out.reserve(n);
+    for (int i = 0; i < n; ++i) {
+        if (!alive[(size_t)i]) continue;
+        auto it = token_to_id_.find(syms[(size_t)i]);
+        if (it != token_to_id_.end()) out.push_back(it->second);
+        else {
+            ++unknown_count_;
+            if (unknown_samples_.size() < 16) unknown_samples_.push_back(syms[(size_t)i]);
+            if (strict_) throw std::runtime_error("Tokenizer unknown token (strict mode): " + syms[(size_t)i]);
+            out.push_back(0);
+        }
     }
     return out;
 }

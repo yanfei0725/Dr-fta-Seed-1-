@@ -50,6 +50,7 @@ void CudaBackend::rmsnorm(Tensor, Tensor, Tensor, Tensor, float) { no_cuda(); }
 void CudaBackend::rmsnorm_bwd(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor) { no_cuda(); }
 void CudaBackend::rational_fwd(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, float) { no_cuda(); }
 void CudaBackend::rational_bwd(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, float) { no_cuda(); }
+void CudaBackend::dar_route_loss(Tensor, Tensor, float, float, float, float, Tensor, Tensor) { no_cuda(); }
 void CudaBackend::linear_fwd(Tensor, Tensor, Tensor) { no_cuda(); }
 void CudaBackend::linear_dgrad(Tensor, Tensor, Tensor) { no_cuda(); }
 void CudaBackend::linear_wgrad_accum(Tensor, Tensor, Tensor) { no_cuda(); }
@@ -67,6 +68,11 @@ void CudaBackend::sphere_project(Tensor, Tensor, float) { no_cuda(); }
 void CudaBackend::sphere_project_bwd(Tensor, Tensor, Tensor, float) { no_cuda(); }
 void CudaBackend::anchor_soft_assign(Tensor, Tensor, Tensor, float, Tensor*) { no_cuda(); }
 void CudaBackend::anchor_soft_assign_bwd(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, float) { no_cuda(); }
+void CudaBackend::pair_cfd_loss(Tensor, Tensor, int, int, int, float, float, Tensor, Tensor) { no_cuda(); }
+void CudaBackend::stable_overflow(Tensor, Tensor, Tensor, float) { no_cuda(); }
+void CudaBackend::stable_overflow_bwd(Tensor, Tensor, Tensor, float) { no_cuda(); }
+void CudaBackend::ast_dast_soft_agg(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, float, Tensor) { no_cuda(); }
+void CudaBackend::ast_dast_soft_agg_bwd(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, float, Tensor, Tensor) { no_cuda(); }
 void CudaBackend::ast_select_neighbors(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, int, int, int, Tensor) { no_cuda(); }
 void CudaBackend::ast_edge_feat(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, int, int, Tensor) { no_cuda(); }
 void CudaBackend::ast_edge_feat_bwd(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, int, int, int,

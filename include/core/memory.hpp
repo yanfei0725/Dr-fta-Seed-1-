@@ -19,7 +19,10 @@ public:
     Arena(const Arena&) = delete;
     Arena& operator=(const Arena&) = delete;
 
-    void init(size_t capacity_bytes, bool is_cpu, int hip_device = -1);
+    void init(size_t capacity_bytes, bool is_cpu, int hip_device = -1, class Backend* owner = nullptr);
+    void bind_backend(class Backend* owner) { owner_backend_ = owner; }
+    class Backend* owner_backend() const { return owner_backend_; }
+    int device_id() const { return hip_device_; }
     Tensor alloc(int64_t numel, DType dt);
     template <typename T>
     Tensor alloc_vec(std::initializer_list<int64_t> shp) {
@@ -45,6 +48,7 @@ private:
     size_t capacity_ = 0, offset_ = 0, peak_bytes_ = 0;
     bool is_cpu_ = false;
     int hip_device_ = -1;
+    class Backend* owner_backend_ = nullptr;
 };
 
 // Persistent storage for model master weights (FP32), gradients (FP32) and BF16 weight shadows.

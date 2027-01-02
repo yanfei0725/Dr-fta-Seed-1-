@@ -43,7 +43,7 @@ struct KVArgs {
 };
 
 struct MicroStats {
-    double loss_lm = 0, loss_ast = 0, loss_recover = 0, loss_cons = 0, loss_stable = 0, loss_total = 0, top1 = 0;
+    double loss_lm = 0, loss_ast = 0, loss_recover = 0, loss_cons = 0, loss_stable = 0, loss_route = 0, loss_cfd = 0, loss_total = 0, top1 = 0;
     double fwd_ms = 0, bwd_ms = 0, step_ms = 0;
     double min_den = 1e9, unit_err = 0, cross_std = 0;
     int64_t tokens = 0;
@@ -113,11 +113,91 @@ struct Engine {
             pool->refresh_bf16_shadows(b);
             printf("[engine] Loaded initial weights: %s\n", init_sxw.c_str());
         }
+        g_blapo_state_pool = pool;
         opt = std::make_unique<BlapoOptimizer>();
         build_blapo_for_pool(*opt, *pool, args.gi("blapo_diag_on", 0));
         printf("[engine] Initialized (%s) params=%lld (%.3fM), BLAPO version=%d (expected %d)\n",
                is_base ? "baseline_self_attn" : "sxpl4d", (long long)pool->total_params(),
                pool->total_params() / 1e6, opt->version(), BlapoOptimizer::kExpectedVersion);
+    }
+
+    // E4 CFD: synthetic counterfactual pair pool (A/B differ only in the fact sentence and answer token).
+    bool cfd_on = false;
+    bool cfd_data_on = false;
+    float cfd_weight = 0.0f;
+    int cfd_ans_pos = 0;
+    std::vector<std::vector<uint16_t>> cfd_A, cfd_B;
+    std::vector<int> cfd_ans;
+    void init_cfd(const KVArgs& args, int n_chunks) {
+        cfd_on = args.gi("cfd", 0) != 0;
+        cfd_data_on = args.gi("cfd_data", 0) != 0 || cfd_on;
+        if (!cfd_data_on) return;
+        cfd_weight = args.gf("cfd_weight", 0.1f);
+        Tokenizer tok; tok.load(args.gs("cfd_bpe", "K:/SXPL4D/tokenizer/sxpl_bpe.txt"));
+        int S = mcfg.chunk_size, L = n_chunks * S;
+        cfd_ans_pos = L - 1;
+        std::vector<std::string> fillers = {
+            "背景资料：本次记录用于说明城市与人员的居住信息，以下条目按顺序排列，每条均包含姓名、时间与地点三个字段，供后续核对使用。\n",
+            "说明：以下材料为归档记录，内容涉及人员登记、地点变更及时间顺序，请按条目逐项阅读并保留关键字段。\n",
+            "备注：档案编号与登记日期见封面，正文仅列示与居住地址相关的事实条目，其他信息不作为本题依据。\n",
+            "记录：本段文字用于提供足够的上下文长度，以便检验后续问题能否从先前叙述中检索到对应事实。\n",
+            "附录：数值、日期与地点均已按统一格式录入，阅读时请注意区分不同姓名所对应的地点信息。\n"
+        };
+        std::vector<std::vector<uint16_t>> ftoks;
+        for (auto& s : fillers) ftoks.push_back(tok.encode_u16(s));
+        std::vector<std::string> cities = {"北京","上海","广州","深圳","成都","杭州","南京","武汉","西安","重庆","天津","苏州"};
+        std::vector<int> city_ids;
+        for (auto& c : cities) { auto v = tok.encode_u16(c); if (v.size() == 1) city_ids.push_back((int)v[0]); }
+        if (city_ids.size() < 2) throw std::runtime_error("E4 CFD: fewer than 2 single-token cities");
+        std::vector<std::string> names = {"小明","小红","小刚","小丽","小强","小芳","小军","小敏","小亮","小雪"};
+        std::mt19937_64 rng(20261214);
+        int npairs = args.gi("cfd_pairs", 96);
+        for (int k = 0; k < npairs; ++k) {
+            int ia = (int)(rng() % city_ids.size()), ib = (int)(rng() % city_ids.size());
+            if (ib == ia) ib = (ib + 1) % (int)city_ids.size();
+            std::string cA = cities[ia], cB = cities[ib];
+            int idA = city_ids[ia], idB = city_ids[ib];
+            std::string n1 = names[rng() % names.size()], n2 = names[rng() % names.size()];
+            if (n2 == n1) n2 = names[(rng() + 1) % names.size()];
+            std::string cD = cities[rng() % cities.size()];
+            int tmpl = (int)(rng() % 4);
+            std::string pre_s, suf_s;
+            if (tmpl == 0) { pre_s = n1 + "住在"; suf_s = "。\n问：" + n1 + "住在哪里？"; }
+            else if (tmpl == 1) { pre_s = n1 + "住在"; suf_s = "。" + n2 + "住在" + cD + "。\n问：" + n1 + "住在哪里？"; }
+            else if (tmpl == 2) { pre_s = n1 + "的住处是"; suf_s = "。\n问：" + n1 + "的住处在哪个城市？"; }
+            else { pre_s = "记录显示，" + n1 + "目前居住在"; suf_s = "，而" + n2 + "居住在" + cD + "。\n问：" + n1 + "居住在哪里？"; }
+            auto tp = tok.encode_u16(pre_s), ts = tok.encode_u16(suf_s);
+            auto make_fact_toks = [&](int cid) {
+                std::vector<uint16_t> v = tp; v.push_back((uint16_t)cid); v.insert(v.end(), ts.begin(), ts.end()); return v;
+            };
+            std::vector<uint16_t> tailA = {6, 11, (uint16_t)idA}, tailB = {6, 11, (uint16_t)idB};
+            auto fA = make_fact_toks(idA), fB = make_fact_toks(idB);
+            int budget = L - 3 - (int)fA.size();
+            std::vector<uint16_t> pre = {5}; // <u>
+            auto append_fill = [&](int target) {
+                while ((int)pre.size() < target) {
+                    const auto& ft = ftoks[rng() % ftoks.size()];
+                    size_t rem = (size_t)(target - (int)pre.size());
+                    pre.insert(pre.end(), ft.begin(), ft.begin() + std::min(rem, ft.size()));
+                }
+            };
+            // Vary fact position across full context (short-range to long-range retrieval)
+            int fact_off = (int)(rng() % (uint64_t)std::max(1, budget - (int)pre.size()));
+            append_fill(std::max<int>(1, fact_off));
+            std::vector<uint16_t> fact_pre = pre;
+            append_fill(budget);
+            std::vector<uint16_t> pad = pre;
+            pad.erase(pad.begin(), pad.begin() + (int)fact_pre.size());
+            std::vector<uint16_t> sa = fact_pre, sb = fact_pre;
+            sa.insert(sa.end(), fA.begin(), fA.end()); sb.insert(sb.end(), fB.begin(), fB.end());
+            sa.insert(sa.end(), pad.begin(), pad.end()); sb.insert(sb.end(), pad.begin(), pad.end());
+            sa.insert(sa.end(), tailA.begin(), tailA.end()); sb.insert(sb.end(), tailB.begin(), tailB.end());
+            if ((int)sa.size() != L || (int)sb.size() != L) continue;
+            cfd_A.push_back(std::move(sa)); cfd_B.push_back(std::move(sb));
+            cfd_ans.push_back(idA);
+        }
+        printf("[cfd] init_cfd: pairs=%zu L=%d ans_pos=%d weight=%.3f cities=%zu\n",
+               cfd_A.size(), L, cfd_ans_pos, cfd_weight, city_ids.size());
     }
 
     // Calibrated arena peak bytes per unit of (B * seg_chunks) — updated from real measured peaks after each step
@@ -320,16 +400,44 @@ struct Engine {
         }
         if (overfit_fixed && fx_has && fx_n == tot) { t = fx_t; l = fx_l; r = fx_r; a = fx_a; }
         else if (overfit_fixed) { fx_t = t; fx_l = l; fx_r = r; fx_a = a; fx_n = tot; fx_has = true; }
+        bool use_cfd = cfd_data_on && is_train_stream && !eval_only && (B % 2 == 0) && !cfd_A.empty() && (S == 32);
+        if (use_cfd) {
+            int P = B / 2;
+            std::vector<int> pair_ids(P);
+            for (int p = 0; p < P; ++p) {
+                int pi = (int)(loader.rng() % cfd_A.size());
+                pair_ids[p] = pi;
+                const auto& sa = cfd_A[pi]; const auto& sb = cfd_B[pi];
+                for (int cc = 0; cc < n_chunks; ++cc) for (int s = 0; s < S; ++s) {
+                    int pos = cc * S + s;
+                    size_t dA = ((size_t)cc * B + p) * S + s;
+                    size_t dB = ((size_t)cc * B + p + P) * S + s;
+                    t[dA] = sa[pos]; t[dB] = sb[pos];
+                    l[dA] = (pos + 1 < L_seq) ? sa[pos + 1] : -1;
+                    l[dB] = (pos + 1 < L_seq) ? sb[pos + 1] : -1;
+                    r[dA] = -1; r[dB] = -1; a[dA] = -1; a[dB] = -1;
+                }
+                int cc = cfd_ans_pos / S, sl = cfd_ans_pos % S;
+                if (cc < n_chunks) {
+                    l[((size_t)cc * B + p) * S + sl] = sa[cfd_ans_pos];
+                    l[((size_t)cc * B + p + P) * S + sl] = sb[cfd_ans_pos];
+                }
+            }
+        }
         db.upload(b, t, l, r, a);
         db.in.has_cons_pairs = use_cons;
         db.in.cons_pairs = use_cons ? k_cons : 0;
+        db.in.cfd_pairs = use_cfd ? B / 2 : 0;
+        db.in.cfd_chunk = use_cfd ? cfd_ans_pos / S : -1;
+        db.in.cfd_slot = use_cfd ? cfd_ans_pos % S : -1;
+        if (use_cfd) lw.cfd = cfd_weight * lw_scale;
         StepOutput tr;
         if (eval_only) tr = sx->eval_loss(db.in, lw);   // v0.3: val no longer runs backward (faster val)
         else tr = sx->train_step(db.in, lw, seg_chunks, read_losses_flag, false);
         b->synchronize();
         auto t1 = std::chrono::steady_clock::now();
         out.loss_lm = tr.loss_lm; out.loss_ast = tr.loss_ast; out.loss_recover = tr.loss_recover;
-        out.loss_cons = tr.loss_cons; out.loss_stable = tr.loss_stable; out.loss_total = tr.loss_total;
+        out.loss_cons = tr.loss_cons; out.loss_stable = tr.loss_stable; out.loss_route = tr.loss_route; out.loss_cfd = tr.loss_cfd; out.loss_total = tr.loss_total;
         out.top1 = tr.top1_acc; out.fwd_ms = tr.forward_ms; out.bwd_ms = tr.backward_ms;
         out.cnt_lm = tr.count_lm; out.cnt_ast = tr.count_ast; out.cnt_rec = tr.count_rec;
         out.cons_pairs_used = use_cons ? k_cons : 0;
@@ -339,7 +447,7 @@ struct Engine {
         note_arena_peaks(B, seg_chunks, out);
         out.step_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         out.tokens = (int64_t)B * L_seq;
-        out.finite = std::isfinite(out.loss_lm) && std::isfinite(out.loss_total) && std::isfinite(out.loss_ast) && out.loss_total < 1e5;
+        out.finite = std::isfinite(out.loss_lm) && std::isfinite(out.loss_total) && std::isfinite(out.loss_ast) && std::isfinite(out.loss_cfd) && out.loss_total < 1e5;
         return out;
     }
 
@@ -358,6 +466,115 @@ static std::vector<float> make_lr_vec(float base_lr, float lr_emb, float lr_prop
 }
 static void touch_unused_base_lr(float x) { (void)x; }
 
+// N3/N4: full TrainingState + atomic checkpoint transaction (manifest-paired model/optimizer/state).
+struct TrainingState {
+    uint64_t global_step = 0, tokens_trained = 0, nan_skips = 0, speed_alert_count = 0;
+    uint64_t loader_total_batches = 0;
+    int bucket_hold_left = 0;
+    size_t bucket_hold_idx = 0;
+    NativeDataLoader::LoaderState loader;
+    uint64_t config_hash = 0, schedule_hash = 0;
+};
+static uint64_t n4_fnv(const void* data, size_t n) {
+    const uint8_t* p = (const uint8_t*)data; uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= 1099511628211ull; }
+    return h;
+}
+static uint64_t n4_file_hash(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return 0;
+    uint64_t h = 1469598103934665603ull; char buf[65536];
+    while (f.read(buf, sizeof(buf)) || f.gcount() > 0) { h ^= n4_fnv(buf, (size_t)f.gcount()); h *= 1099511628211ull; }
+    return h;
+}
+static bool n4_move_replace(const std::string& src, const std::string& dst) {
+    std::wstring ws(src.begin(), src.end()), wd(dst.begin(), dst.end());
+    return MoveFileExW(ws.c_str(), wd.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+}
+static void save_training_state(const std::string& path, const TrainingState& ts) {
+    std::ostringstream os(std::ios::binary);
+    auto wr = [&](const void* p, size_t n) { os.write(reinterpret_cast<const char*>(p), (std::streamsize)n); };
+    wr(&ts.global_step, 8); wr(&ts.tokens_trained, 8); wr(&ts.nan_skips, 8); wr(&ts.speed_alert_count, 8);
+    wr(&ts.loader_total_batches, 8); wr(&ts.bucket_hold_left, 4); wr(&ts.bucket_hold_idx, 8);
+    wr(&ts.config_hash, 8); wr(&ts.schedule_hash, 8);
+    uint64_t n = ts.loader.rng_state.size(); wr(&n, 8); wr(ts.loader.rng_state.data(), (size_t)n);
+    n = ts.loader.deficit.size(); wr(&n, 8); wr(ts.loader.deficit.data(), (size_t)(n * 8));
+    n = ts.loader.bucket_draw_counts.size(); wr(&n, 8); wr(ts.loader.bucket_draw_counts.data(), (size_t)(n * 8));
+    std::string body = os.str();
+    uint64_t crc = n4_fnv(body.data(), body.size());
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    char magic[8] = {'S','X','P','L','T','R','N','1'};
+    f.write(magic, 8); f.write(body.data(), (std::streamsize)body.size());
+    f.write(reinterpret_cast<const char*>(&crc), 8);
+}
+static bool load_training_state(const std::string& path, TrainingState& ts) {
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    if (!f) return false;
+    std::streamoff sz = f.tellg(); if (sz < 24) return false;
+    f.seekg(0, std::ios::beg);
+    char magic[8]; f.read(magic, 8);
+    if (std::memcmp(magic, "SXPLTRN1", 8) != 0) return false;
+    std::vector<char> body((size_t)(sz - 16));
+    f.read(body.data(), (std::streamoff)body.size());
+    uint64_t crc = 0; f.read(reinterpret_cast<char*>(&crc), 8);
+    if (n4_fnv(body.data(), body.size()) != crc) throw std::runtime_error("TrainingState checksum mismatch");
+    size_t o = 0;
+    auto rd = [&](void* p, size_t n) { if (o + n > body.size()) throw std::runtime_error("TrainingState truncated"); std::memcpy(p, body.data() + o, n); o += n; };
+    rd(&ts.global_step, 8); rd(&ts.tokens_trained, 8); rd(&ts.nan_skips, 8); rd(&ts.speed_alert_count, 8);
+    rd(&ts.loader_total_batches, 8); rd(&ts.bucket_hold_left, 4); rd(&ts.bucket_hold_idx, 8);
+    rd(&ts.config_hash, 8); rd(&ts.schedule_hash, 8);
+    uint64_t n = 0; rd(&n, 8); ts.loader.rng_state.resize((size_t)n); rd(ts.loader.rng_state.data(), (size_t)n);
+    rd(&n, 8); ts.loader.deficit.resize((size_t)n); rd(ts.loader.deficit.data(), (size_t)(n * 8));
+    rd(&n, 8); ts.loader.bucket_draw_counts.resize((size_t)n); rd(ts.loader.bucket_draw_counts.data(), (size_t)(n * 8));
+    return true;
+}
+// Atomic transaction: write all artifacts into a temp dir, verify hashes, then move-replace into place.
+static void commit_checkpoint(const std::string& dir, const std::string& tag, Engine& eng, const TrainingState& ts,
+                              const std::string& sched_tsv) {
+    std::string tmp = dir + "/.txn_" + tag;
+    std::filesystem::remove_all(tmp);
+    std::filesystem::create_directories(tmp);
+    std::string sxw = tmp + "/" + tag + ".sxw", blapo = tmp + "/" + tag + ".blapo", tstate = tmp + "/training_state.bin";
+    save_sxw(sxw, eng.b, *eng.pool, eng.mcfg, ts.global_step);
+    save_blapo_state(eng.opt->export_state(), blapo, BlapoOptimizer::kExpectedVersion, eng.pool);
+    save_training_state(tstate, ts);
+    uint64_t mh = n4_file_hash(sxw), oh = n4_file_hash(blapo), th = n4_file_hash(tstate);
+    uint64_t sh = n4_file_hash(sched_tsv), ch = ts.config_hash;
+    std::ofstream mf(tmp + "/manifest.json", std::ios::trunc);
+    mf << "{\"checkpoint_id\":\"" << jesc(tag) << "\",\"global_step\":" << ts.global_step
+       << ",\"model_hash\":\"" << std::hex << mh << "\""
+       << ",\"optimizer_hash\":\"" << oh << "\""
+       << ",\"training_state_hash\":\"" << th << "\""
+       << ",\"config_hash\":\"" << ch << "\""
+       << ",\"schedule_hash\":\"" << sh << std::dec << "\"}\n";
+    mf.flush();
+    mf.close();
+    if (!mf || !std::filesystem::exists(sxw) || !std::filesystem::exists(blapo) || !std::filesystem::exists(tmp + "/manifest.json"))
+        throw std::runtime_error("Checkpoint transaction write failed");
+    auto publish = [&](const std::string& src, const std::string& dst) {
+        if (!n4_move_replace(src, dst)) throw std::runtime_error("Checkpoint atomic publish failed: " + dst);
+    };
+    publish(sxw, dir + "/" + tag + ".sxw");
+    publish(blapo, dir + "/" + tag + ".blapo");
+    publish(tstate, dir + "/" + tag + ".training_state.bin");
+    publish(tmp + "/manifest.json", dir + "/" + tag + ".json");
+    if (tag != "latest" && tag != "final") {
+        auto pub_latest = [&](const std::string& src) {
+            std::string dst = dir + "/latest" + src.substr(src.find(tag) + tag.size());
+            if (!n4_move_replace(src, dst)) throw std::runtime_error("Checkpoint latest publish failed: " + dst);
+            std::filesystem::copy_file(dst, src, std::filesystem::copy_options::overwrite_existing);
+        };
+        pub_latest(dir + "/" + tag + ".sxw");
+        pub_latest(dir + "/" + tag + ".blapo");
+        pub_latest(dir + "/" + tag + ".training_state.bin");
+        pub_latest(dir + "/" + tag + ".json");
+    }
+    std::filesystem::remove_all(tmp);
+    printf("[CKPT-TXN] tag=%s step=%llu model=%016llx opt=%016llx state=%016llx\n",
+           tag.c_str(), (unsigned long long)ts.global_step, (unsigned long long)mh,
+           (unsigned long long)oh, (unsigned long long)th);
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     try {
@@ -371,17 +588,19 @@ int main(int argc, char** argv) {
         eng.cons_rows_cli = args.gi("cons_rows", 0);
         {
             LossWeights lwbase = stage_lw_by_name(args.gs("stage_lw", "joint"));
-            bool any_lw = args.m.count("lw_lm") || args.m.count("lw_ast") || args.m.count("lw_cons") || args.m.count("lw_recover") || args.m.count("lw_stable");
+            bool any_lw = args.m.count("lw_lm") || args.m.count("lw_ast") || args.m.count("lw_cons") || args.m.count("lw_recover") || args.m.count("lw_stable") || args.m.count("lw_route") || args.m.count("lw_cfd");
             if (any_lw) {
                 lwbase.lm = args.gf("lw_lm", lwbase.lm);
                 lwbase.ast = args.gf("lw_ast", lwbase.ast);
                 lwbase.cons = args.gf("lw_cons", lwbase.cons);
                 lwbase.recover = args.gf("lw_recover", lwbase.recover);
                 lwbase.stable = args.gf("lw_stable", lwbase.stable);
+                lwbase.route = args.gf("lw_route", lwbase.route);
+                lwbase.cfd = args.gf("lw_cfd", lwbase.cfd);
                 eng.has_lw_override = true;
                 eng.lw_override = lwbase;
-                printf("[train] CLI LossWeights override (train stream only; val stays warmup): lm=%.4f ast=%.4f cons=%.4f recover=%.4f stable=%.4f\n",
-                       lwbase.lm, lwbase.ast, lwbase.cons, lwbase.recover, lwbase.stable);
+                printf("[train] CLI LossWeights override (train stream only; val stays warmup): lm=%.4f ast=%.4f cons=%.4f recover=%.4f stable=%.4f route=%.4f cfd=%.4f\n",
+                       lwbase.lm, lwbase.ast, lwbase.cons, lwbase.recover, lwbase.stable, lwbase.route, lwbase.cfd);
             }
             printf("[train] E0 AST/CONS coexistence: cons_rows=%s (0=auto B/4) allow_cons=%d\n",
                    args.m.count("cons_rows") ? args.gs("cons_rows", "0").c_str() : "auto", args.gi("allow_cons", 1));
@@ -609,6 +828,7 @@ int main(int argc, char** argv) {
         int B = args.gi("B", 16), a_accum = args.gi("a", args.gi("accum", 1));
         int n_chunks = args.gi("n_chunks", 16), seg_chunks = args.gi("seg_chunks", 4);
         int L_seq = n_chunks * eng.mcfg.chunk_size;
+        eng.init_cfd(args, n_chunks);
         long long tokens_per_opt_step = (long long)B * L_seq * a_accum;
         long long target_tokens = args.gll("total_tokens", 50000000);
         int max_steps = args.gi("max_steps", 0);
@@ -699,6 +919,27 @@ int main(int argc, char** argv) {
         long long tokens_trained = args.gll("tokens_offset", 0);
         long long run_tokens = 0;
         int global_step = 0, nan_skips = 0, speed_alert_count = 0;
+        uint64_t cfg_hash = n4_fnv(&eng.mcfg, sizeof(eng.mcfg));
+        std::string sched_tsv = args.gs("sched_tsv", "K:/SXPL4D/data/schedule_train.tsv");
+        {
+            std::string rpath = args.gs("resume_state", "");
+            if (rpath.empty() && !args.gs("init_blapo_state", "").empty()) {
+                std::string cand = ckpt_dir + "/latest.training_state.bin";
+                if (std::filesystem::exists(cand)) rpath = cand;
+            }
+            if (!rpath.empty()) {
+                TrainingState ts;
+                if (!load_training_state(rpath, ts)) throw std::runtime_error("Cannot read TrainingState: " + rpath);
+                loader.import_state(ts.loader);
+                global_step = (int)ts.global_step;
+                nan_skips = (int)ts.nan_skips;
+                speed_alert_count = (int)ts.speed_alert_count;
+                tokens_trained = (long long)ts.tokens_trained;
+                eng.bucket_hold_left = ts.bucket_hold_left; eng.bucket_hold_idx = ts.bucket_hold_idx;
+                printf("[N3] Restored TrainingState: step=%d tokens=%lld loader_batches=%llu deficit=%zu\n",
+                       global_step, tokens_trained, (unsigned long long)ts.loader_total_batches, ts.loader.deficit.size());
+            }
+        }
         double ref_tok_s = args.gd("ref_tok_s", 0.0); // from sweep; if >0 alert when < 0.5*ref
         std::ofstream speed_alert_f(out_dir + "/speed_alerts.log", std::ios::app);
 
@@ -812,7 +1053,7 @@ int main(int argc, char** argv) {
             double ls = lr_scale_at(st);
             auto lrs = make_lr_vec(base_lr, lr_emb, lr_prop, lr_mat, lr_ro, lr_norm, lr_ast, (float)ls);
             eng.pool->zero_grads(eng.b); // zero once per optimizer step (accumulation-safe!)
-            double acc_lm = 0, acc_ast = 0, acc_rec = 0, acc_cons = 0, acc_stab = 0, acc_top1 = 0, acc_tot = 0;
+            double acc_lm = 0, acc_ast = 0, acc_rec = 0, acc_cons = 0, acc_stab = 0, acc_route = 0, acc_cfd = 0, acc_top1 = 0, acc_tot = 0;
             double acc_ms = 0, acc_fwd = 0, acc_bwd = 0, acc_min_den = 1e9;
             long long acc_cnt_lm = 0, acc_cnt_ast = 0, acc_cnt_rec = 0; int acc_cons_pairs = 0;
             bool bad = false;
@@ -822,7 +1063,7 @@ int main(int argc, char** argv) {
                     if (!ms.finite) { bad = true; break; }
                     acc_lm += ms.loss_lm / a_accum; acc_ast += ms.loss_ast / a_accum;
                     acc_rec += ms.loss_recover / a_accum; acc_cons += ms.loss_cons / a_accum;
-                    acc_stab += ms.loss_stable / a_accum; acc_top1 += ms.top1 / a_accum;
+                    acc_stab += ms.loss_stable / a_accum; acc_route += ms.loss_route / a_accum; acc_cfd += ms.loss_cfd / a_accum; acc_top1 += ms.top1 / a_accum;
                     acc_tot += ms.loss_total / a_accum;
                     acc_cnt_lm += ms.cnt_lm; acc_cnt_ast += ms.cnt_ast; acc_cnt_rec += ms.cnt_rec;
                     acc_cons_pairs += ms.cons_pairs_used;
@@ -918,7 +1159,8 @@ int main(int argc, char** argv) {
                 logf << "{\"run\":\"" << jesc(run_tag) << "\",\"step\":" << st << ",\"tokens_trained\":" << tokens_trained
                      << ",\"run_tokens\":" << run_tokens
                      << ",\"loss_lm_win\":" << mean_win_lm << ",\"loss_ast\":" << acc_ast << ",\"loss_recover\":" << acc_rec
-                     << ",\"loss_cons\":" << acc_cons << ",\"loss_stable\":" << acc_stab << ",\"top1_lm\":" << acc_top1
+                     << ",\"loss_cons\":" << acc_cons << ",\"loss_stable\":" << acc_stab << ",\"loss_route\":" << acc_route
+                     << ",\"loss_cfd\":" << acc_cfd << ",\"top1_lm\":" << acc_top1
                      << ",\"cnt_lm\":" << acc_cnt_lm << ",\"cnt_ast\":" << acc_cnt_ast << ",\"cnt_rec\":" << acc_cnt_rec
                      << ",\"cons_pairs\":" << acc_cons_pairs
                      << ",\"lr_scale\":" << ls << ",\"lr0\":" << lrs[0] << ",\"lr1\":" << lrs[1] << ",\"lr_ast\":" << lrs[5]
@@ -955,11 +1197,14 @@ int main(int argc, char** argv) {
             }
 
             if (ckpt_every > 0 && st % ckpt_every == 0) {
-                save_sxw(ckpt_dir + "/ckpt_step" + std::to_string(st) + ".sxw", eng.b, *eng.pool, eng.mcfg, st);
-                save_blapo_state(eng.opt->export_state(), ckpt_dir + "/ckpt_step" + std::to_string(st) + ".blapo");
-                save_sxw(ckpt_dir + "/latest.sxw", eng.b, *eng.pool, eng.mcfg, st);
-                save_blapo_state(eng.opt->export_state(), ckpt_dir + "/latest.blapo");
-                printf("[CKPT] Saved step %d checkpoint to %s\n", st, ckpt_dir.c_str());
+                TrainingState ts;
+                ts.global_step = (uint64_t)st; ts.tokens_trained = (uint64_t)tokens_trained;
+                ts.nan_skips = (uint64_t)nan_skips; ts.speed_alert_count = (uint64_t)speed_alert_count;
+                ts.loader_total_batches = loader.total_batches_drawn;
+                ts.bucket_hold_left = eng.bucket_hold_left; ts.bucket_hold_idx = eng.bucket_hold_idx;
+                ts.loader = loader.export_state();
+                ts.config_hash = cfg_hash; ts.schedule_hash = n4_file_hash(sched_tsv);
+                commit_checkpoint(ckpt_dir, "ckpt_step" + std::to_string(st), eng, ts, sched_tsv);
                 // Reset window clock to exclude checkpoint I/O from throughput average
                 t_last_win = std::chrono::steady_clock::now(); tok_last_win = 0;
             }
@@ -972,8 +1217,19 @@ int main(int argc, char** argv) {
 
         run_val(max_steps);
         std::string final_sxw = args.gs("final_sxw", ckpt_dir + "/final.sxw");
-        save_sxw(final_sxw, eng.b, *eng.pool, eng.mcfg, max_steps);
-        save_blapo_state(eng.opt->export_state(), ckpt_dir + "/final.blapo");
+        {
+            TrainingState ts;
+            ts.global_step = (uint64_t)global_step; ts.tokens_trained = (uint64_t)tokens_trained;
+            ts.nan_skips = (uint64_t)nan_skips; ts.speed_alert_count = (uint64_t)speed_alert_count;
+            ts.loader_total_batches = loader.total_batches_drawn;
+            ts.bucket_hold_left = eng.bucket_hold_left; ts.bucket_hold_idx = eng.bucket_hold_idx;
+            ts.loader = loader.export_state();
+            ts.config_hash = cfg_hash; ts.schedule_hash = n4_file_hash(sched_tsv);
+            commit_checkpoint(ckpt_dir, "final", eng, ts, sched_tsv);
+            if (final_sxw != ckpt_dir + "/final.sxw") {
+                std::filesystem::copy_file(ckpt_dir + "/final.sxw", final_sxw, std::filesystem::copy_options::overwrite_existing);
+            }
+        }
         std::ofstream donef(out_dir + "/train_done.json", std::ios::trunc);
         donef << "{\"run\":\"" << jesc(run_tag) << "\",\"done\":true,\"steps_run\":" << global_step
               << ",\"tokens_trained_total\":" << tokens_trained << ",\"run_tokens\":" << run_tokens

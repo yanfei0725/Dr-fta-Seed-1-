@@ -280,12 +280,16 @@ BlapoOptimizer::StateSnapshot BlapoOptimizer::export_state() const {
     s.v_opt.resize(total_blocks_); s.T.resize(total_blocks_);
     s.d_opt.resize(G_); s.d_raw.resize(G_);
     s.S_group.resize(G_); s.rcount.resize(G_); s.rgroup.resize(G_);
+    s.S_partial.resize((size_t)G_ * (size_t)W_);
     s.v_raw_bf16.resize(total_blocks_);
+    s.coef.resize((size_t)total_blocks_ * 2);
+    SXPL_HIP_OK(hipMemcpy(s.coef.data(), d_coef_, sizeof(float) * s.coef.size(), hipMemcpyDeviceToHost));
     SXPL_HIP_OK(hipMemcpy(s.v_opt.data(), d_v_opt_, sizeof(float) * total_blocks_, hipMemcpyDeviceToHost));
     SXPL_HIP_OK(hipMemcpy(s.T.data(), d_T_, sizeof(float) * total_blocks_, hipMemcpyDeviceToHost));
     SXPL_HIP_OK(hipMemcpy(s.v_raw_bf16.data(), d_v_raw_, 2 * (size_t)total_blocks_, hipMemcpyDeviceToHost));
     SXPL_HIP_OK(hipMemcpy(s.d_opt.data(), d_d_opt_, sizeof(float) * G_, hipMemcpyDeviceToHost));
     SXPL_HIP_OK(hipMemcpy(s.d_raw.data(), d_d_raw_, sizeof(float) * G_, hipMemcpyDeviceToHost));
+    SXPL_HIP_OK(hipMemcpy(s.S_partial.data(), d_S_partial_, sizeof(float) * s.S_partial.size(), hipMemcpyDeviceToHost));
     SXPL_HIP_OK(hipMemcpy(s.S_group.data(), d_S_group_, sizeof(float) * G_, hipMemcpyDeviceToHost));
     SXPL_HIP_OK(hipMemcpy(s.rcount.data(), d_rcount_, sizeof(float) * G_, hipMemcpyDeviceToHost));
     SXPL_HIP_OK(hipMemcpy(s.rgroup.data(), d_rgroup_, sizeof(float) * G_, hipMemcpyDeviceToHost));
@@ -298,10 +302,18 @@ void BlapoOptimizer::import_state(const StateSnapshot& st) {
     SXPL_HIP_OK(hipMemcpy(d_v_opt_, st.v_opt.data(), sizeof(float) * total_blocks_, hipMemcpyHostToDevice));
     SXPL_HIP_OK(hipMemcpy(d_T_, st.T.data(), sizeof(float) * total_blocks_, hipMemcpyHostToDevice));
     SXPL_HIP_OK(hipMemcpy(d_v_raw_, st.v_raw_bf16.data(), 2 * (size_t)total_blocks_, hipMemcpyHostToDevice));
+    if (st.coef.size() == (size_t)total_blocks_ * 2)
+        SXPL_HIP_OK(hipMemcpy(d_coef_, st.coef.data(), sizeof(float) * st.coef.size(), hipMemcpyHostToDevice));
+    else
+        SXPL_HIP_OK(hipMemset(d_coef_, 0, sizeof(float) * (size_t)total_blocks_ * 2));
     SXPL_HIP_OK(hipMemcpy(d_d_opt_, st.d_opt.data(), sizeof(float) * G_, hipMemcpyHostToDevice));
     SXPL_HIP_OK(hipMemcpy(d_d_raw_, st.d_raw.data(), sizeof(float) * G_, hipMemcpyHostToDevice));
     SXPL_HIP_OK(hipMemcpy(d_d_opt_next_, st.d_opt.data(), sizeof(float) * G_, hipMemcpyHostToDevice));
     SXPL_HIP_OK(hipMemcpy(d_d_raw_next_, st.d_raw.data(), sizeof(float) * G_, hipMemcpyHostToDevice));
+    if (st.S_partial.size() == (size_t)G_ * (size_t)W_)
+        SXPL_HIP_OK(hipMemcpy(d_S_partial_, st.S_partial.data(), sizeof(float) * st.S_partial.size(), hipMemcpyHostToDevice));
+    else
+        SXPL_HIP_OK(hipMemset(d_S_partial_, 0, sizeof(float) * (size_t)G_ * (size_t)W_));
     SXPL_HIP_OK(hipMemcpy(d_S_group_, st.S_group.data(), sizeof(float) * G_, hipMemcpyHostToDevice));
     SXPL_HIP_OK(hipMemcpy(d_rcount_, st.rcount.data(), sizeof(float) * G_, hipMemcpyHostToDevice));
     SXPL_HIP_OK(hipMemcpy(d_rgroup_, st.rgroup.data(), sizeof(float) * G_, hipMemcpyHostToDevice));

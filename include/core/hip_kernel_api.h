@@ -100,6 +100,10 @@ void sxpl_launch_rational_den_stats(const uint16_t* u, const float* a_g, const f
 void sxpl_launch_rational_bwd(const uint16_t* dout, const uint16_t* u, const float* a_g, const float* b_g, const float* gamma, const float* shift,
                               uint16_t* du, float* da_g, float* db_g, float* dgamma, float* dshift,
                               int64_t M, int64_t C, int G, float den_floor, hipStream_t st);
+void sxpl_launch_rational_bwd_variant(const uint16_t* dout, const uint16_t* u, const float* a_g, const float* b_g,
+                                      const float* gamma, const float* shift, uint16_t* du, float* da_g, float* db_g,
+                                      float* dgamma, float* dshift, int64_t M, int64_t C, int G, float den_floor,
+                                      int use_opt, hipStream_t st);
 
 // folding
 void sxpl_launch_sphere_project(const uint16_t* x, uint16_t* out, int64_t rows, float eps, hipStream_t st);
@@ -113,6 +117,21 @@ void sxpl_launch_anchor_soft_assign_bwd(const uint16_t* ds_fold, const uint16_t*
 void sxpl_launch_age_select_active(const uint16_t* scores, int32_t* active_idx, int B, int N, int A, hipStream_t st);
 void sxpl_launch_gather_nodes(const uint16_t* full, const int32_t* idx, uint16_t* out, int B, int N, int M, int Ds, hipStream_t st);
 void sxpl_launch_scatter_set_nodes(uint16_t* full, const int32_t* idx, const uint16_t* vals, int B, int N, int M, int Ds, hipStream_t st);
+// E4 CFD: counterfactual dependency margin loss on paired answer positions
+void sxpl_launch_pair_cfd_loss(const uint16_t* logits, const int32_t* targets, int B, int S, int V,
+                               int P_half, int slot, float margin, float gscale,
+                               float* loss_out, uint16_t* dlogits, hipStream_t st);
+// E3 conditional stability: overflow-only state norm penalty
+void sxpl_launch_stable_overflow_fwd(const uint16_t* H, float* loss_out, float* factor_out, int B, int64_t M, float r_max, hipStream_t st);
+void sxpl_launch_stable_overflow_bwd(const uint16_t* H, const float* factor, uint16_t* dH, int B, int64_t M, float gscale, hipStream_t st);
+// E2 D-AST: differentiable candidate-edge soft aggregation (forward-zero residual credit path)
+void sxpl_launch_ast_dast_soft_agg(const uint16_t* es, const uint16_t* xq, const uint16_t* h_all,
+                                   const int32_t* act_idx, const int32_t* cand_s, const int32_t* cand_x,
+                                   int B, int A, int N, int cs_w, int cx_w, float tau, uint16_t* m_out, hipStream_t st);
+void sxpl_launch_ast_dast_soft_agg_bwd(const uint16_t* grad_m, const uint16_t* es, const uint16_t* xq,
+                                       const uint16_t* h_all, const int32_t* act_idx, const int32_t* cand_s, const int32_t* cand_x,
+                                       int B, int A, int N, int cs_w, int cx_w, float tau,
+                                       float* des32, float* dxq32, hipStream_t st);
 void sxpl_launch_ast_select_neighbors(const uint16_t* pos, const uint16_t* es, const uint16_t* xq, const int32_t* act_idx,
                                       const int32_t* cand_s, const int32_t* cand_x, int B, int A, int N,
                                       int k_g, int k_s, int k_x, int cand_s_w, int cand_x_w, int32_t* nbr_out, hipStream_t st);
@@ -165,5 +184,31 @@ void sxpl_launch_ast_fp_ddrel(const uint16_t* w_rel, const uint16_t* w_edge, con
 void sxpl_launch_ast_fp_dh(const uint16_t* w_rel, const uint16_t* w_edge, const uint16_t* dagg_cat, const uint16_t* d_rel,
                            const int32_t* rev_off, const int32_t* rev_edges, float* dh_all_f32,
                            int B, int N, int A, int Ds, int K, int k_g, int k_s, hipStream_t st);
+// E1 DAR differentiable sparse-routing credit-assignment loss
+void sxpl_launch_dar_route_loss(const uint16_t* p, const uint16_t* util, int B, int N,
+                                float lam_util, float lam_cov, float lam_budget, float target_p2,
+                                float* loss_out, uint16_t* dp_out, hipStream_t st);
+
+// N8/N9 GPU Top-K sampling with repetition penalty, temperature and softmax; only final token id moves D2H.
+void sxpl_launch_topk_sample(const uint16_t* logits_bf16, float* scratch_f32, const int32_t* hist,
+                             int hist_len, float rep_pen, int rep_win, float temperature, int top_k,
+                             float u01, int32_t* out_id, int V, hipStream_t st,
+                             int32_t* dbg_id = nullptr, float* dbg_val = nullptr);
+
+// N5 Event Encoder Carry State across chunk boundaries (dwconv tail + causal scan FP32 state).
+void sxpl_launch_dwconv_carry_fwd(const uint16_t* x, const uint16_t* kw, const float* bias,
+                                  const uint16_t* tail_in, uint16_t* out, uint16_t* tail_out,
+                                  int64_t C, int64_t B, int64_t T, int64_t D, int Kw, int dil, hipStream_t st);
+void sxpl_launch_dwconv_carry_dx(const uint16_t* dy, const uint16_t* kw, uint16_t* dx,
+                                 int64_t C, int64_t B, int64_t T, int64_t D, int Kw, int dil, hipStream_t st);
+void sxpl_launch_dwconv_carry_dkw(const uint16_t* dy, const uint16_t* x, const uint16_t* tail_in,
+                                  float* dkw, float* db, int64_t C, int64_t B, int64_t T, int64_t D,
+                                  int Kw, int dil, hipStream_t st);
+void sxpl_launch_causal_scan_carry_fwd(const uint16_t* lam, const uint16_t* u, const float* m_init,
+                                       uint16_t* m_out, float* m_final,
+                                       int64_t C, int64_t B, int64_t T, int64_t D, hipStream_t st);
+void sxpl_launch_causal_scan_carry_bwd(const uint16_t* d_m, const uint16_t* lam, const uint16_t* u,
+                                       const float* m_init, uint16_t* d_lam, uint16_t* d_u,
+                                       int64_t C, int64_t B, int64_t T, int64_t D, hipStream_t st);
 
 } // extern "C"

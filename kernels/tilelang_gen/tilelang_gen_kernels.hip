@@ -2,6 +2,7 @@
 // Source: TileLang 0.1.16 ROCm build, target={"kind":"hip","mcpu":"gfx1100"}.
 // Bitwise identical to the handwritten kernels on M=8192,D=768 (gate_residual) and E,D=64 (curv_add).
 #include "kernels/kutil.h"
+#include "kernels/rational/rational_math.h"
 #include "core/hip_kernel_api.h"
 #include <hip/hip_runtime.h>
 #include <stdint.h>
@@ -53,17 +54,13 @@ __global__ void __launch_bounds__(256) tl_rat_fwd_kernel(
         int c = (int)(i % C);
         int g = c / GW;
         float uv = bf2f(u[i]);
-        float rs = 1.0f / sqrtf(1.0f + uv * uv);
-        float x = uv * rs;
-        float x2 = x * x;
-        float t2 = 2.0f * x2 - 1.0f;
-        float t3 = 4.0f * x2 * x - 3.0f * x;
-        float t4 = 8.0f * x2 * x2 - 8.0f * x2 + 1.0f;
+        float x = uv * rat_norm_rsqrt(uv);
+        float T[5]; rat_cheb_t4(x, T);
         int go = g * 5;
-        float num = ag[go] + ag[go+1]*x + ag[go+2]*t2 + ag[go+3]*t3 + ag[go+4]*t4;
-        float q = bg[go] + bg[go+1]*x + bg[go+2]*t2 + bg[go+3]*t3 + bg[go+4]*t4;
-        float den = den_floor + logf(1.0f + expf(q));
-        out[i] = f2bf((num / den) * gamma[c] + shift[c]);
+        float num = ag[go]*T[0] + ag[go+1]*T[1] + ag[go+2]*T[2] + ag[go+3]*T[3] + ag[go+4]*T[4];
+        float q = bg[go]*T[0] + bg[go+1]*T[1] + bg[go+2]*T[2] + bg[go+3]*T[3] + bg[go+4]*T[4];
+        float den = den_floor + rat_softplus(q);
+        out[i] = f2bf((num * rat_inv(den)) * gamma[c] + shift[c]);
     }
 }
 

@@ -59,6 +59,8 @@ public:
     void rmsnorm_bwd(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor) override;
     void rational_fwd(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, float) override;
     void rational_bwd(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, float) override;
+    void dar_route_loss(Tensor p, Tensor util, float lam_util, float lam_cov, float lam_budget,
+                        float target_p2, Tensor loss_f32_out, Tensor dp_out) override;
     void linear_fwd(Tensor, Tensor, Tensor) override;
     void linear_dgrad(Tensor, Tensor, Tensor) override;
     void linear_wgrad_accum(Tensor, Tensor, Tensor) override;
@@ -77,6 +79,11 @@ public:
     void sphere_project_bwd(Tensor, Tensor, Tensor, float) override;
     void anchor_soft_assign(Tensor, Tensor, Tensor, float, Tensor*) override;
     void anchor_soft_assign_bwd(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, float) override;
+    void pair_cfd_loss(Tensor, Tensor, int, int, int, float, float, Tensor, Tensor) override;
+    void stable_overflow(Tensor, Tensor, Tensor, float) override;
+    void stable_overflow_bwd(Tensor, Tensor, Tensor, float) override;
+    void ast_dast_soft_agg(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, float, Tensor) override;
+    void ast_dast_soft_agg_bwd(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, float, Tensor, Tensor) override;
     void ast_select_neighbors(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, int, int, int, Tensor) override;
     void ast_edge_feat(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, int, int, Tensor) override;
     void ast_edge_feat_bwd(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, int, int, int,

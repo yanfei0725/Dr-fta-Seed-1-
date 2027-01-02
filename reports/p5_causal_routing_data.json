@@ -1,0 +1,566 @@
+{
+ "ORIG": {
+  "ckpt": "K:/SXPL4D/runs/v03_round5_b3_dlg25/ckpt/ckpt_step17500.sxw",
+  "params": 44796337,
+  "L": 181,
+  "n_chunks": 6,
+  "ans_pos": 179,
+  "ans_chunk": 5,
+  "ans_slot": 19,
+  "whash": "7181428486261327058",
+  "E1_per_chunk": [
+   {
+    "chunk": 1,
+    "H_l2": "0",
+    "H_rel": "0",
+    "H_nz": 0,
+    "Z_rel": "0",
+    "F_rel": "0",
+    "act_diff": 0,
+    "logits_l2": "0",
+    "logits_cos": "1",
+    "delta_A": "1.26562",
+    "delta_B": "1.26562"
+   },
+   {
+    "chunk": 2,
+    "H_l2": "0",
+    "H_rel": "0",
+    "H_nz": 0,
+    "Z_rel": "0",
+    "F_rel": "0",
+    "act_diff": 0,
+    "logits_l2": "0",
+    "logits_cos": "1",
+    "delta_A": "1.28906",
+    "delta_B": "1.28906"
+   },
+   {
+    "chunk": 3,
+    "H_l2": "0",
+    "H_rel": "0",
+    "H_nz": 0,
+    "Z_rel": "0",
+    "F_rel": "0",
+    "act_diff": 0,
+    "logits_l2": "0",
+    "logits_cos": "1",
+    "delta_A": "1.64062",
+    "delta_B": "1.64062"
+   },
+   {
+    "chunk": 4,
+    "H_l2": "0",
+    "H_rel": "0",
+    "H_nz": 0,
+    "Z_rel": "0",
+    "F_rel": "0",
+    "act_diff": 0,
+    "logits_l2": "0",
+    "logits_cos": "1",
+    "delta_A": "1.63672",
+    "delta_B": "1.63672"
+   },
+   {
+    "chunk": 5,
+    "H_l2": "0",
+    "H_rel": "0",
+    "H_nz": 0,
+    "Z_rel": "0",
+    "F_rel": "0",
+    "act_diff": 0,
+    "logits_l2": "171.142",
+    "logits_cos": "0.965736",
+    "delta_A": "1.99609",
+    "delta_B": "1.98438"
+   },
+   {
+    "chunk": 6,
+    "H_l2": "0.131764",
+    "H_rel": "0.00765376",
+    "H_nz": 89184,
+    "Z_rel": "0.00201164",
+    "F_rel": "0.0114801",
+    "act_diff": 0,
+    "state_only": true
+   }
+  ],
+  "baseline": {
+   "delta_A": "2.90625",
+   "delta_B": "2.8125",
+   "logitA_bj": "4.03125",
+   "logitA_sh": "1.125",
+   "logitB_bj": "3.90625",
+   "logitB_sh": "1.09375"
+  },
+  "E2_routing": {
+   "alt_act_logits_l2": "86.6754",
+   "alt_act_logits_cos": "0.962422",
+   "alt_act_delta": "1.91406",
+   "cross_act_logits_l2": "0"
+  },
+  "E3_patch_B_into_A": {
+   "full_delta": "2.90625",
+   "full_logits_l2": "0",
+   "active_nodes_delta": "2.90625",
+   "active_nodes_logits_l2": "0",
+   "inactive_nodes_delta": "2.90625",
+   "inactive_nodes_logits_l2": "0",
+   "dim_lo_delta": "2.90625",
+   "dim_hi_delta": "2.90625"
+  },
+  "E3_patch_A_into_B": {
+   "full_delta": "2.8125",
+   "full_logits_l2": "0"
+  },
+  "E4_top_diff_tokens": [
+   {
+    "id": 530,
+    "absdiff": "0.1875",
+    "A": "4.8125",
+    "B": "4.625",
+    "text": "â"
+   },
+   {
+    "id": 3821,
+    "absdiff": "0.171875",
+    "A": "3.48438",
+    "B": "3.3125",
+    "text": "âã"
+   },
+   {
+    "id": 1692,
+    "absdiff": "0.15625",
+    "A": "4.40625",
+    "B": "4.25",
+    "text": "è¿"
+   },
+   {
+    "id": 8868,
+    "absdiff": "0.15625",
+    "A": "1.98438",
+    "B": "1.82812",
+    "text": "Ã­"
+   },
+   {
+    "id": 14718,
+    "absdiff": "0.15625",
+    "A": "6.59375",
+    "B": "6.4375",
+    "text": "å®ä½"
+   },
+   {
+    "id": 20226,
+    "absdiff": "0.148438",
+    "A": "1.38281",
+    "B": "1.23438",
+    "text": "ican"
+   },
+   {
+    "id": 1751,
+    "absdiff": "0.140625",
+    "A": "3.90625",
+    "B": "3.76562",
+    "text": "å·"
+   },
+   {
+    "id": 1345,
+    "absdiff": "0.140625",
+    "A": "3.92188",
+    "B": "3.78125",
+    "text": "è¯»"
+   },
+   {
+    "id": 2656,
+    "absdiff": "0.140625",
+    "A": "3.26562",
+    "B": "3.125",
+    "text": "é"
+   },
+   {
+    "id": 4388,
+    "absdiff": "0.140625",
+    "A": "3.75",
+    "B": "3.60938",
+    "text": "ä»»ä½"
+   }
+  ],
+  "readonly_ok": true
+ },
+ "MCQ": {
+  "ckpt": "K:/SXPL4D/runs/p1_ans_micro_hi/ckpt/final.sxw",
+  "params": 44796337,
+  "L": 181,
+  "n_chunks": 6,
+  "ans_pos": 179,
+  "ans_chunk": 5,
+  "ans_slot": 19,
+  "whash": "8480261453139276078",
+  "E1_per_chunk": [
+   {
+    "chunk": 1,
+    "H_l2": "0",
+    "H_rel": "0",
+    "H_nz": 0,
+    "Z_rel": "0",
+    "F_rel": "0",
+    "act_diff": 0,
+    "logits_l2": "0",
+    "logits_cos": "1",
+    "delta_A": "0.46875",
+    "delta_B": "0.46875"
+   },
+   {
+    "chunk": 2,
+    "H_l2": "0",
+    "H_rel": "0",
+    "H_nz": 0,
+    "Z_rel": "0",
+    "F_rel": "0",
+    "act_diff": 0,
+    "logits_l2": "0",
+    "logits_cos": "1",
+    "delta_A": "0.921875",
+    "delta_B": "0.921875"
+   },
+   {
+    "chunk": 3,
+    "H_l2": "0",
+    "H_rel": "0",
+    "H_nz": 0,
+    "Z_rel": "0",
+    "F_rel": "0",
+    "act_diff": 0,
+    "logits_l2": "0",
+    "logits_cos": "1",
+    "delta_A": "0.9375",
+    "delta_B": "0.9375"
+   },
+   {
+    "chunk": 4,
+    "H_l2": "0",
+    "H_rel": "0",
+    "H_nz": 0,
+    "Z_rel": "0",
+    "F_rel": "0",
+    "act_diff": 0,
+    "logits_l2": "0",
+    "logits_cos": "1",
+    "delta_A": "1.32031",
+    "delta_B": "1.32031"
+   },
+   {
+    "chunk": 5,
+    "H_l2": "0",
+    "H_rel": "0",
+    "H_nz": 0,
+    "Z_rel": "0",
+    "F_rel": "0",
+    "act_diff": 0,
+    "logits_l2": "99.5707",
+    "logits_cos": "0.994145",
+    "delta_A": "1.0957",
+    "delta_B": "1.32031"
+   },
+   {
+    "chunk": 6,
+    "H_l2": "0.129484",
+    "H_rel": "0.00759349",
+    "H_nz": 89023,
+    "Z_rel": "0.00190265",
+    "F_rel": "0.0108168",
+    "act_diff": 0,
+    "state_only": true
+   }
+  ],
+  "baseline": {
+   "delta_A": "1.80981",
+   "delta_B": "1.7876",
+   "logitA_bj": "1.77344",
+   "logitA_sh": "-0.036377",
+   "logitB_bj": "1.70312",
+   "logitB_sh": "-0.0844727"
+  },
+  "E2_routing": {
+   "alt_act_logits_l2": "96.6768",
+   "alt_act_logits_cos": "0.977718",
+   "alt_act_delta": "1.19727",
+   "cross_act_logits_l2": "0"
+  },
+  "E3_patch_B_into_A": {
+   "full_delta": "1.80981",
+   "full_logits_l2": "0",
+   "active_nodes_delta": "1.80981",
+   "active_nodes_logits_l2": "0",
+   "inactive_nodes_delta": "1.80981",
+   "inactive_nodes_logits_l2": "0",
+   "dim_lo_delta": "1.80981",
+   "dim_hi_delta": "1.80981"
+  },
+  "E3_patch_A_into_B": {
+   "full_delta": "1.7876",
+   "full_logits_l2": "0"
+  },
+  "E4_top_diff_tokens": [
+   {
+    "id": 2498,
+    "absdiff": "0.163574",
+    "A": "0.283203",
+    "B": "0.119629",
+    "text": "ä¸¥"
+   },
+   {
+    "id": 693,
+    "absdiff": "0.15625",
+    "A": "4.03125",
+    "B": "3.875",
+    "text": "ç»"
+   },
+   {
+    "id": 8035,
+    "absdiff": "0.148438",
+    "A": "2.03125",
+    "B": "1.88281",
+    "text": "ç§¦"
+   },
+   {
+    "id": 2004,
+    "absdiff": "0.148438",
+    "A": "2.01562",
+    "B": "1.86719",
+    "text": "æ¿"
+   },
+   {
+    "id": 3568,
+    "absdiff": "0.144531",
+    "A": "-0.503906",
+    "B": "-0.648438",
+    "text": "âï¼"
+   },
+   {
+    "id": 1524,
+    "absdiff": "0.140625",
+    "A": "-1.41406",
+    "B": "-1.55469",
+    "text": "ese"
+   },
+   {
+    "id": 13056,
+    "absdiff": "0.140625",
+    "A": "1.29688",
+    "B": "1.15625",
+    "text": "äºå®"
+   },
+   {
+    "id": 7722,
+    "absdiff": "0.140625",
+    "A": "-3.40625",
+    "B": "-3.54688",
+    "text": "::"
+   },
+   {
+    "id": 1663,
+    "absdiff": "0.136719",
+    "A": "0.742188",
+    "B": "0.605469",
+    "text": "é¾"
+   },
+   {
+    "id": 15205,
+    "absdiff": "0.136719",
+    "A": "0.875",
+    "B": "0.738281",
+    "text": "å§å"
+   }
+  ],
+  "readonly_ok": true
+ },
+ "INSTRUCT": {
+  "ckpt": "K:/SXPL4D/runs/p2_instruct_v2/ckpt/final.sxw",
+  "params": 44796337,
+  "L": 181,
+  "n_chunks": 6,
+  "ans_pos": 179,
+  "ans_chunk": 5,
+  "ans_slot": 19,
+  "whash": "2851794723884104121",
+  "E1_per_chunk": [
+   {
+    "chunk": 1,
+    "H_l2": "0",
+    "H_rel": "0",
+    "H_nz": 0,
+    "Z_rel": "0",
+    "F_rel": "0",
+    "act_diff": 0,
+    "logits_l2": "0",
+    "logits_cos": "1",
+    "delta_A": "1.15039",
+    "delta_B": "1.15039"
+   },
+   {
+    "chunk": 2,
+    "H_l2": "0",
+    "H_rel": "0",
+    "H_nz": 0,
+    "Z_rel": "0",
+    "F_rel": "0",
+    "act_diff": 0,
+    "logits_l2": "0",
+    "logits_cos": "1",
+    "delta_A": "1.07812",
+    "delta_B": "1.07812"
+   },
+   {
+    "chunk": 3,
+    "H_l2": "0",
+    "H_rel": "0",
+    "H_nz": 0,
+    "Z_rel": "0",
+    "F_rel": "0",
+    "act_diff": 0,
+    "logits_l2": "0",
+    "logits_cos": "1",
+    "delta_A": "1.42188",
+    "delta_B": "1.42188"
+   },
+   {
+    "chunk": 4,
+    "H_l2": "0",
+    "H_rel": "0",
+    "H_nz": 0,
+    "Z_rel": "0",
+    "F_rel": "0",
+    "act_diff": 0,
+    "logits_l2": "0",
+    "logits_cos": "1",
+    "delta_A": "1.33594",
+    "delta_B": "1.33594"
+   },
+   {
+    "chunk": 5,
+    "H_l2": "0",
+    "H_rel": "0",
+    "H_nz": 0,
+    "Z_rel": "0",
+    "F_rel": "0",
+    "act_diff": 0,
+    "logits_l2": "179.527",
+    "logits_cos": "0.978824",
+    "delta_A": "1.76562",
+    "delta_B": "1.76367"
+   },
+   {
+    "chunk": 6,
+    "H_l2": "0.131865",
+    "H_rel": "0.00743711",
+    "H_nz": 89206,
+    "Z_rel": "0.00206901",
+    "F_rel": "0.0118816",
+    "act_diff": 0,
+    "state_only": true
+   }
+  ],
+  "baseline": {
+   "delta_A": "2.90625",
+   "delta_B": "2.875",
+   "logitA_bj": "4.40625",
+   "logitA_sh": "1.5",
+   "logitB_bj": "4.4375",
+   "logitB_sh": "1.5625"
+  },
+  "E2_routing": {
+   "alt_act_logits_l2": "201.193",
+   "alt_act_logits_cos": "0.754867",
+   "alt_act_delta": "1.91406",
+   "cross_act_logits_l2": "0"
+  },
+  "E3_patch_B_into_A": {
+   "full_delta": "2.90625",
+   "full_logits_l2": "0",
+   "active_nodes_delta": "2.90625",
+   "active_nodes_logits_l2": "0",
+   "inactive_nodes_delta": "2.90625",
+   "inactive_nodes_logits_l2": "0",
+   "dim_lo_delta": "2.90625",
+   "dim_hi_delta": "2.90625"
+  },
+  "E3_patch_A_into_B": {
+   "full_delta": "2.875",
+   "full_logits_l2": "0"
+  },
+  "E4_top_diff_tokens": [
+   {
+    "id": 17830,
+    "absdiff": "0.160156",
+    "A": "0.294922",
+    "B": "0.455078",
+    "text": " python"
+   },
+   {
+    "id": 1298,
+    "absdiff": "0.15625",
+    "A": "3.39062",
+    "B": "3.54688",
+    "text": "://"
+   },
+   {
+    "id": 10334,
+    "absdiff": "0.15625",
+    "A": "1.39844",
+    "B": "1.55469",
+    "text": "è¯"
+   },
+   {
+    "id": 1843,
+    "absdiff": "0.15625",
+    "A": "2.59375",
+    "B": "2.75",
+    "text": " import"
+   },
+   {
+    "id": 20744,
+    "absdiff": "0.15625",
+    "A": "-1.02344",
+    "B": "-0.867188",
+    "text": " coding"
+   },
+   {
+    "id": 10951,
+    "absdiff": "0.149658",
+    "A": "-0.0505371",
+    "B": "0.0991211",
+    "text": " Python"
+   },
+   {
+    "id": 933,
+    "absdiff": "0.148438",
+    "A": "1.35938",
+    "B": "1.50781",
+    "text": "ions"
+   },
+   {
+    "id": 6166,
+    "absdiff": "0.140625",
+    "A": "1.25",
+    "B": "1.39062",
+    "text": "è³½"
+   },
+   {
+    "id": 10606,
+    "absdiff": "0.140625",
+    "A": "1.48438",
+    "B": "1.625",
+    "text": "ç"
+   },
+   {
+    "id": 2617,
+    "absdiff": "0.140625",
+    "A": "2.67188",
+    "B": "2.8125",
+    "text": "ç"
+   }
+  ],
+  "readonly_ok": true
+ }
+}

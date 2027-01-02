@@ -1,15 +1,19 @@
 #include "core/memory.hpp"
 #include "core/backend.hpp"
+#if defined(USE_ROCM) || defined(__HIP_PLATFORM_AMD__)
+#include <hip/hip_runtime.h>
+#endif
 #include <cstring>
 
 namespace sxpl {
 
 Arena::~Arena() { release(); }
 
-void Arena::init(size_t capacity_bytes, bool is_cpu, int hip_device) {
+void Arena::init(size_t capacity_bytes, bool is_cpu, int hip_device, Backend* owner) {
     release();
     is_cpu_ = is_cpu;
     hip_device_ = hip_device;
+    owner_backend_ = owner;
     offset_ = 0;
     peak_bytes_ = 0;
     size_t rounded = ((capacity_bytes + 511) / 512) * 512;
@@ -20,8 +24,17 @@ void Arena::init(size_t capacity_bytes, bool is_cpu, int hip_device) {
         uintptr_t aligned = ((uintptr_t)raw_base_ + 511) & ~uintptr_t(511);
         base_ = reinterpret_cast<void*>(aligned);
     } else {
-        static Backend* s_hip_alloc_backend = BackendFactory::create(DeviceType::HIP);
-        raw_base_ = s_hip_alloc_backend->malloc_raw(rounded);
+        // N13: bind allocation to the owning backend/device; assert device ID consistency.
+        if (owner_backend_) {
+            if (hip_device >= 0 && owner_backend_->hip_device_id() != hip_device)
+                throw std::runtime_error("Arena owner backend device mismatch");
+        }
+        int cur_dev = -1;
+        hipGetDevice(&cur_dev);
+        if (hip_device >= 0 && cur_dev != hip_device)
+            throw std::runtime_error("Arena init HIP device mismatch: expected " + std::to_string(hip_device) + " current " + std::to_string(cur_dev));
+        Backend* alloc_b = owner_backend_ ? owner_backend_ : BackendFactory::create(DeviceType::HIP);
+        raw_base_ = alloc_b->malloc_raw(rounded);
         base_ = raw_base_;
         if (!base_) throw std::bad_alloc();
     }
@@ -32,8 +45,12 @@ void Arena::release() {
         if (is_cpu_) {
             std::free(raw_base_);
         } else {
-            static Backend* s_hip_free_backend = BackendFactory::create(DeviceType::HIP);
-            s_hip_free_backend->free_raw(raw_base_);
+            if (hip_device_ >= 0) {
+                int cur_dev = -1; hipGetDevice(&cur_dev);
+                if (cur_dev != hip_device_) throw std::runtime_error("Arena release on wrong HIP device: allocated=" + std::to_string(hip_device_) + " current=" + std::to_string(cur_dev));
+            }
+            Backend* free_b = owner_backend_ ? owner_backend_ : BackendFactory::create(DeviceType::HIP);
+            free_b->free_raw(raw_base_);
         }
         raw_base_ = nullptr;
         base_ = nullptr;

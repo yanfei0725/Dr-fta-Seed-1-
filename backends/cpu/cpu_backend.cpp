@@ -182,6 +182,28 @@ void CpuBackend::rational_bwd(Tensor dout, Tensor u, Tensor a, Tensor b, Tensor 
         }
     }
 }
+void CpuBackend::dar_route_loss(Tensor p, Tensor util, float lam_util, float lam_cov, float lam_budget,
+                                float target_p2, Tensor loss_f32_out, Tensor dp_out) {
+    int B = (int)p.shape[0], N = (int)p.shape[1];
+    float total = 0.f;
+    for (int b = 0; b < B; ++b) {
+        double lu = 0, p2 = 0;
+        for (int i = 0; i < N; ++i) {
+            int64_t idx = (int64_t)b * N + i;
+            float pv = RD(p, idx), uv = RD(util, idx);
+            lu += (double)pv * uv; p2 += (double)pv * pv;
+        }
+        float diff = (float)p2 - target_p2;
+        total += (float)(-lam_util * lu / N + lam_cov * (p2 / N) + lam_budget * diff * diff) / (float)B;
+        for (int i = 0; i < N; ++i) {
+            int64_t idx = (int64_t)b * N + i;
+            float pv = RD(p, idx), uv = RD(util, idx);
+            WR(dp_out, idx, (-lam_util * uv + 2.f * lam_cov * pv) / (float)(B * N)
+                            + 4.f * lam_budget * diff * pv / (float)B);
+        }
+    }
+    ((float*)loss_f32_out.ptr)[0] = total;
+}
 
 void CpuBackend::linear_fwd(Tensor x, Tensor w, Tensor y) {
     int64_t K = w.shape[1], N = w.shape[0], M = x.numel() / K;
@@ -377,6 +399,129 @@ void CpuBackend::anchor_soft_assign_bwd(Tensor ds, Tensor s_fold, Tensor x_hat, 
     }
 }
 
+void CpuBackend::pair_cfd_loss(Tensor logits, Tensor targets, int P_half, int S, int slot, float margin, float gscale,
+                               Tensor loss_out, Tensor dlogits) {
+    int B = (int)logits.shape[0] / S, V = (int)logits.shape[1];
+    double loss = 0;
+    zero(dlogits);
+    for (int p = 0; p < P_half; ++p) {
+        int yA = RII(targets, p * S + slot), yB = RII(targets, (p + B / 2) * S + slot);
+        if (yA < 0 || yA >= V || yB < 0 || yB >= V) continue;
+        int64_t oA = ((int64_t)p * S + slot) * V, oB = ((int64_t)(p + B / 2) * S + slot) * V;
+        std::vector<float> lA(V), lB(V), pA(V), pB(V);
+        float mxA = -1e30f, mxB = -1e30f;
+        for (int v = 0; v < V; ++v) {
+            lA[v] = RD(logits, oA + v); lB[v] = RD(logits, oB + v);
+            mxA = std::max(mxA, lA[v]); mxB = std::max(mxB, lB[v]);
+        }
+        float sA = 0.f, sB = 0.f;
+        for (int v = 0; v < V; ++v) { pA[v] = std::exp(lA[v] - mxA); pB[v] = std::exp(lB[v] - mxB); sA += pA[v]; sB += pB[v]; }
+        float lseA = mxA + std::log(sA), lseB = mxB + std::log(sB);
+        for (int v = 0; v < V; ++v) { pA[v] /= sA; pB[v] /= sB; }
+        float d1 = (lA[yA] - lseA) - (lB[yA] - lseB);
+        float d2 = (lB[yB] - lseB) - (lA[yB] - lseA);
+        float a1 = d1 < margin ? 1.f : 0.f, a2 = d2 < margin ? 1.f : 0.f;
+        loss += (a1 * (margin - d1) + a2 * (margin - d2)) / (float)(2 * P_half);
+        for (int v = 0; v < V; ++v) {
+            float ia = (v == yA) ? 1.f : 0.f, ib = (v == yB) ? 1.f : 0.f;
+            WR(dlogits, oA + v, gscale * (a1 * (pA[v] - ia) + a2 * (ib - pA[v])));
+            WR(dlogits, oB + v, gscale * (a1 * (ia - pB[v]) + a2 * (pB[v] - ib)));
+        }
+    }
+    ((float*)loss_out.ptr)[0] = (float)loss;
+}
+void CpuBackend::stable_overflow(Tensor H, Tensor loss_out, Tensor factor_out, float r_max) {
+    int B = (int)H.shape[0]; int64_t M = H.numel() / B;
+    ((float*)loss_out.ptr)[0] = 0.f;
+    for (int b = 0; b < B; ++b) {
+        double s2 = 0;
+        for (int64_t i = 0; i < M; ++i) { float x = RD(H, (int64_t)b * M + i); s2 += (double)x * x; }
+        float norm = (float)std::sqrt(s2), ex = std::max(0.f, norm - r_max);
+        ((float*)loss_out.ptr)[0] += ex * ex / (float)B;
+        ((float*)factor_out.ptr)[b] = norm > 1e-6f ? ex / norm : 0.f;
+    }
+}
+void CpuBackend::stable_overflow_bwd(Tensor H, Tensor factor, Tensor dH, float gscale) {
+    int B = (int)H.shape[0]; int64_t M = H.numel() / B;
+    for (int b = 0; b < B; ++b) {
+        float c = 2.f * gscale * ((const float*)factor.ptr)[b];
+        for (int64_t i = 0; i < M; ++i) WR(dH, (int64_t)b * M + i, c * RD(H, (int64_t)b * M + i));
+    }
+}
+void CpuBackend::ast_dast_soft_agg(Tensor es, Tensor xq, Tensor h_all, Tensor act_idx, Tensor cand_s, Tensor cand_x,
+                                   float tau, Tensor m_soft_out) {
+    int B = (int)es.shape[0], N = (int)es.shape[1], A = (int)act_idx.shape[1], Ds = (int)h_all.shape[2];
+    int WS = (int)cand_s.shape[1], WX = (int)cand_x.shape[1];
+    std::vector<float> sc(std::max(WS, WX)), p(std::max(WS, WX));
+    for (int b = 0; b < B; ++b) for (int a = 0; a < A; ++a) {
+        int idx = b * A + a, gi = RII(act_idx, idx);
+        for (int pass = 0; pass < 2; ++pass) {
+            int W = pass == 0 ? WS : WX, d = pass == 0 ? 32 : 64;
+            const Tensor& q = pass == 0 ? es : xq;
+            const int32_t* cand = pass == 0 ? (const int32_t*)cand_s.ptr : (const int32_t*)cand_x.ptr;
+            float mx = -1e30f;
+            for (int c = 0; c < W; ++c) {
+                int gj = cand[gi * W + c];
+                if (gj == gi) { sc[c] = -1e9f; continue; }
+                float s = 0.f;
+                for (int k = 0; k < d; ++k) s += RD(q, ((int64_t)b * N + gi) * d + k) * RD(q, ((int64_t)b * N + gj) * d + k);
+                sc[c] = s / sqrtf((float)d) / tau;
+                mx = std::max(mx, sc[c]);
+            }
+            float sum = 0.f;
+            for (int c = 0; c < W; ++c) { p[c] = std::exp(sc[c] - mx); sum += p[c]; }
+            for (int c = 0; c < W; ++c) p[c] /= sum;
+            for (int dd = 0; dd < Ds; ++dd) {
+                float acc = 0.f;
+                for (int c = 0; c < W; ++c) {
+                    int gj = cand[gi * W + c];
+                    acc += p[c] * RD(h_all, ((int64_t)b * N + gj) * Ds + dd);
+                }
+                int64_t o = (int64_t)idx * Ds + dd;
+                WR(m_soft_out, o, (pass == 0 ? 0.5f : 0.5f) * acc + (pass == 0 ? 0.f : RD(m_soft_out, o)));
+            }
+        }
+    }
+}
+void CpuBackend::ast_dast_soft_agg_bwd(Tensor grad_m, Tensor es, Tensor xq, Tensor h_all, Tensor act_idx,
+                                       Tensor cand_s, Tensor cand_x, float tau, Tensor des32, Tensor dxq32) {
+    int B = (int)es.shape[0], N = (int)es.shape[1], A = (int)act_idx.shape[1], Ds = (int)h_all.shape[2];
+    int WS = (int)cand_s.shape[1], WX = (int)cand_x.shape[1];
+    std::vector<float> sc(std::max(WS, WX)), p(std::max(WS, WX)), dp(std::max(WS, WX));
+    for (int b = 0; b < B; ++b) for (int a = 0; a < A; ++a) {
+        int idx = b * A + a, gi = RII(act_idx, idx);
+        for (int pass = 0; pass < 2; ++pass) {
+            int W = pass == 0 ? WS : WX, d = pass == 0 ? 32 : 64;
+            const Tensor& q = pass == 0 ? es : xq;
+            const int32_t* cand = pass == 0 ? (const int32_t*)cand_s.ptr : (const int32_t*)cand_x.ptr;
+            float* dq = pass == 0 ? (float*)des32.ptr : (float*)dxq32.ptr;
+            float mx = -1e30f;
+            for (int c = 0; c < W; ++c) {
+                int gj = cand[gi * W + c];
+                if (gj == gi) { sc[c] = -1e9f; dp[c] = 0.f; continue; }
+                float s = 0.f;
+                for (int k = 0; k < d; ++k) s += RD(q, ((int64_t)b * N + gi) * d + k) * RD(q, ((int64_t)b * N + gj) * d + k);
+                sc[c] = s / sqrtf((float)d) / tau;
+                mx = std::max(mx, sc[c]);
+                float v = 0.f;
+                for (int dd = 0; dd < Ds; ++dd) v += RD(grad_m, (int64_t)idx * Ds + dd) * RD(h_all, ((int64_t)b * N + gj) * Ds + dd);
+                dp[c] = 0.5f * v;
+            }
+            float sum = 0.f, base = 0.f;
+            for (int c = 0; c < W; ++c) { p[c] = std::exp(sc[c] - mx); sum += p[c]; }
+            for (int c = 0; c < W; ++c) { p[c] /= sum; base += p[c] * dp[c]; }
+            for (int c = 0; c < W; ++c) {
+                int gj = cand[gi * W + c];
+                if (gj == gi) continue;
+                float ds = p[c] * (dp[c] - base) / (sqrtf((float)d) * tau);
+                for (int k = 0; k < d; ++k) {
+                    dq[((int64_t)b * N + gi) * d + k] += ds * RD(q, ((int64_t)b * N + gj) * d + k);
+                    dq[((int64_t)b * N + gj) * d + k] += ds * RD(q, ((int64_t)b * N + gi) * d + k);
+                }
+            }
+        }
+    }
+}
 void CpuBackend::ast_select_neighbors(Tensor pos, Tensor es, Tensor xq, Tensor act_idx, Tensor cand_s, Tensor cand_x,
                                       int k_g, int k_s, int k_x, Tensor nbr) {
     // Matches HIP k_ast_select_neighbors: G/S/X segments select independently (typed edges; same neighbor node may appear

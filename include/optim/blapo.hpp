@@ -116,7 +116,7 @@ public:
 
     struct StateSnapshot {
         std::vector<BlapoSignatureEntry> signature;
-        std::vector<float> v_opt, T, d_opt, d_raw, S_group, rcount, rgroup;
+        std::vector<float> v_opt, T, d_opt, d_raw, S_group, S_partial, rcount, rgroup, coef;
         std::vector<uint16_t> v_raw_bf16;
         int applied_steps = 0;
     };

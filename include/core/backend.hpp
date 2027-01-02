@@ -120,6 +120,11 @@ public:
                               Tensor du, Tensor da_g_f32, Tensor db_g_f32, Tensor dgamma_f32, Tensor dshift_f32,
                               float den_floor) = 0;
 
+    // E1 DAR: differentiable sparse-routing credit-assignment loss.
+    // p, util: BF16 [B,N]; target_p2 = 1/A. Writes scalar F32 loss and dL/dp BF16 [B,N].
+    virtual void dar_route_loss(Tensor p, Tensor util, float lam_util, float lam_cov, float lam_budget,
+                                float target_p2, Tensor loss_f32_out, Tensor dp_out) = 0;
+
     // Linear layers (PyTorch convention: W shape [out_N, in_K])
     // forward Y[M,N] = X[M,K] * W[N,K]^T  (BF16 tensor-core GEMM)
     virtual void linear_fwd(Tensor x, Tensor w, Tensor y) = 0;
@@ -157,6 +162,21 @@ public:
     virtual void anchor_soft_assign(Tensor x_hat_bf16, Tensor anchors_f32, Tensor s_fold_bf16, float tau, Tensor* hard_anchor_i32_or_null) = 0;
     virtual void anchor_soft_assign_bwd(Tensor d_s_fold_bf16, Tensor s_fold_bf16, Tensor x_hat_bf16, Tensor anchors_f32,
                                         Tensor dx_hat_bf16, Tensor danchors_f32_accum, float tau) = 0;
+
+    // E4 CFD: counterfactual dependency margin loss on logits [B*S,V], targets [B*S].
+    virtual void pair_cfd_loss(Tensor logits, Tensor targets, int P_half, int S, int slot, float margin, float gscale,
+                               Tensor loss_f32_out, Tensor dlogits) = 0;
+
+    // E3 conditional stability: overflow-only penalty L = mean_b max(0, ||H_b||_2 - r_max)^2.
+    virtual void stable_overflow(Tensor H_bf16, Tensor loss_f32_out, Tensor factor_f32_out, float r_max) = 0;
+    virtual void stable_overflow_bwd(Tensor H_bf16, Tensor factor_f32_out, Tensor dH_bf16, float gscale) = 0;
+
+    // E2 D-AST differentiable candidate-edge soft aggregation over S/X pools (forward unchanged hard top-k).
+    // es [B,N,32], xq [B,N,64], h_all [B,N,Ds], act_idx [B,A], cand_s [N,cs_w], cand_x [N,cx_w]
+    virtual void ast_dast_soft_agg(Tensor es, Tensor xq, Tensor h_all, Tensor act_idx, Tensor cand_s, Tensor cand_x,
+                                   float tau, Tensor m_soft_out) = 0;
+    virtual void ast_dast_soft_agg_bwd(Tensor grad_m, Tensor es, Tensor xq, Tensor h_all, Tensor act_idx,
+                                       Tensor cand_s, Tensor cand_x, float tau, Tensor des32, Tensor dxq32) = 0;
 
     // AST discrete neighbor selection on active nodes -> nbr_idx [B,A,K] i32 (global node ids in 0..N-1)
     // G: k_g nearest on sphere by chord dist; S: k_s top from cand_s by es dot; X: k_x top from cand_x by xq dot

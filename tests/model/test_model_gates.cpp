@@ -260,7 +260,8 @@ int main_impl(int argc, char** argv) {
            out1.peak_inner_act / 1e9, out1.peak_inner_grad / 1e9, model.last_bmm_log.size());
 
     // Check parameter gradients non-zero & finite for key modules
-    const char* check_p[] = {"w_emb", "w_ev_in", "w_fc1", "w_sx_up", "w_slp_out", "d_rel", "rat_fc1_a", "pos_delta_unused", "w_pos_delta"};
+    const char* check_p[] = {"w_emb", "w_ev_in", "w_fc1", "w_sx_up", "w_slp_out", "d_rel", "rat_fc1_a", "pos_delta_unused", "w_pos_delta",
+                             "w_age1", "b_age1", "w_age2", "b_age2", "w_es", "b_es", "w_xq", "b_xq"};
     for (const char* cn : check_p) {
         ParamTensor* pt = model.pool.find(cn);
         if (!pt) continue;
@@ -268,6 +269,31 @@ int main_impl(int argc, char** argv) {
         double l2 = 0, mx = 0; int nan_c = 0;
         for (float v : g) { if (!std::isfinite(v)) ++nan_c; double av = std::abs((double)v); l2 += v * v; if (av > mx) mx = av; }
         printf("  grad %-12s norm=%.4e max=%.4e nonfinite=%d\n", cn, std::sqrt(l2), mx, nan_c);
+    }
+    // AGE router credit-assignment coverage: hard Top-A path has no end-to-end gradient in Seed1-ORIG.
+    // After E1 DAR, this must become non-zero and finite; keep the diagnostic explicit.
+    {
+        double age_l2 = 0; int age_nf = 0;
+        for (const char* cn : {"w_age1", "b_age1", "w_age2", "b_age2"}) {
+            ParamTensor* pt = model.pool.find(cn);
+            if (!pt) continue;
+            auto g = hb.to_host_vec<float>(Tensor(pt->dw_f32, DType::F32, {pt->numel}));
+            for (float v : g) { if (!std::isfinite(v)) ++age_nf; age_l2 += (double)v * v; }
+        }
+        printf("  [GATE-AGE] AGE_ROUTE_GRAD=%s norm=%.4e nonfinite=%d\n",
+               (age_l2 > 0 && age_nf == 0) ? "OK" : "MISSING", std::sqrt(age_l2), age_nf);
+    }
+    // E2 D-AST: AST topology scorer must receive task credit beyond continuous edge features.
+    {
+        double ast_l2 = 0; int ast_nf = 0;
+        for (const char* cn : {"w_es", "b_es", "w_xq", "b_xq"}) {
+            ParamTensor* pt = model.pool.find(cn);
+            if (!pt) continue;
+            auto g = hb.to_host_vec<float>(Tensor(pt->dw_f32, DType::F32, {pt->numel}));
+            for (float v : g) { if (!std::isfinite(v)) ++ast_nf; ast_l2 += (double)v * v; }
+        }
+        printf("  [GATE-AST] AST_TOPO_GRAD=%s norm=%.4e nonfinite=%d\n",
+               (ast_l2 > 0 && ast_nf == 0) ? "OK" : "MISSING", std::sqrt(ast_l2), ast_nf);
     }
 
     for (int step = 2; step <= 10; ++step) {

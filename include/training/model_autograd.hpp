@@ -293,6 +293,31 @@ public:
         });
     }
 
+    // E2 D-AST: differentiable soft candidate-edge credit path. V(h) is detached; gradient flows
+    // exclusively into es/xq (and hence w_es/w_xq) for all S/X candidate edges, including unselected ones.
+    Var ast_dast_soft_agg(Var es, Var xq, Var h_all, Tensor act_idx, Tensor cand_s, Tensor cand_x,
+                          float tau, Tensor m_soft_out) {
+        int ei = es.idx, xi = xq.idx;
+        Tensor est = es.t, xqt = xq.t, ht = h_all.t;
+        b->ast_dast_soft_agg(est, xqt, ht, act_idx, cand_s, cand_x, tau, m_soft_out);
+        return push(m_soft_out, [this, ei, xi, est, xqt, ht, act_idx, cand_s, cand_x, tau](TapeNode& self) {
+            Tensor des32 = grad_arena->alloc_shape(est.shape, DType::F32);
+            Tensor dxq32 = grad_arena->alloc_shape(xqt.shape, DType::F32);
+            b->zero(des32); b->zero(dxq32);
+            b->ast_dast_soft_agg_bwd(self.grad, est, xqt, ht, act_idx, cand_s, cand_x, tau, des32, dxq32);
+            if (ei >= 0) {
+                Tensor des = grad_arena->alloc_shape(est.shape, DType::BF16);
+                b->cast_f32_to_bf16(des32, des);
+                acc(ei, des);
+            }
+            if (xi >= 0) {
+                Tensor dxq = grad_arena->alloc_shape(xqt.shape, DType::BF16);
+                b->cast_f32_to_bf16(dxq32, dxq);
+                acc(xi, dxq);
+            }
+        });
+    }
+
     // AST edge features (continuous): differentiates w.r.t. pos [B,N,3], z [B,N,4], es [B,N,32], xq [B,N,64]
     Var ast_edge_feat_var(Var pos, Var z, Var es, Var xq, Tensor nbr_idx, Tensor act_idx,
                           Tensor rev_off, Tensor rev_edges, int cur_N, int k_g, int k_s) {
@@ -451,6 +476,32 @@ public:
         });
     }
 
+    // E4 CFD: counterfactual dependency margin loss on paired answer positions; returns a differentiable root.
+    Var pair_cfd_loss(Var logits_2d, Tensor targets, int P_half, int S, int slot, float margin, float gscale,
+                      Tensor loss_f32_out) {
+        int li = logits_2d.idx;
+        Tensor dlog = grad_arena->alloc_shape(logits_2d.t.shape, DType::BF16);
+        b->pair_cfd_loss(logits_2d.t, targets, P_half, S, slot, margin, gscale, loss_f32_out, dlog);
+        return push(loss_f32_out.view({1}), [this, li, dlog](TapeNode&) {
+            if (li >= 0) acc(li, dlog);
+        });
+    }
+
+    // E3 conditional stability: zero gradient while per-batch-row ||H||_2 <= r_max; quadratically penalizes overflow.
+    Var stable_overflow(Var x, Tensor loss_f32_out, float r_max, float grad_scale) {
+        int xi = x.idx;
+        Tensor xt = x.t;
+        Tensor fac = act_arena->alloc_shape({xt.shape[0]}, DType::F32);
+        b->stable_overflow(xt, loss_f32_out, fac, r_max);
+        return push(loss_f32_out.view({1}), [this, xi, xt, fac, grad_scale](TapeNode&) {
+            if (xi >= 0) {
+                Tensor dH = grad_arena->alloc_shape(xt.shape, DType::BF16);
+                b->stable_overflow_bwd(xt, fac, dH, grad_scale);
+                acc(xi, dH);
+            }
+        });
+    }
+
     Var stable_mean_sq(Var x, Tensor loss_f32_out, float grad_scale, float mean_scale) {
         int64_t last_d = x.t.shape.back();
         int64_t rows = x.t.numel() / last_d;
@@ -473,6 +524,19 @@ public:
                 b->scale(xt, grad_scale, g);
                 acc(xi, g);
             }
+        });
+    }
+
+    // E1 DAR: differentiable sparse-routing utility/coverage/budget loss on p=softmax(age_s/tau).
+    // util is detached (task-trained utility estimates from w_slp_k); gradient flows only into p -> age_s -> AGE params.
+    Var dar_route_loss(Var p, Var util, float lam_util, float lam_cov, float lam_budget,
+                       float target_p2, Tensor loss_f32_out) {
+        int pi = p.idx;
+        Tensor pv = p.t, uv = util.t;
+        Tensor dp = grad_arena->alloc_shape(pv.shape, DType::BF16);
+        b->dar_route_loss(pv, uv, lam_util, lam_cov, lam_budget, target_p2, loss_f32_out, dp);
+        return push(loss_f32_out.view({1}), [this, pi, dp](TapeNode&) {
+            if (pi >= 0) acc(pi, dp);
         });
     }
 

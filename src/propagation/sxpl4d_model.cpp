@@ -117,11 +117,61 @@ static EventOut encode_chunk_events(const SXPLModel& m, ModelAutograd& ag, Tenso
 
     Var e0 = ag.reshape(ag.embedding(ids_BS.view({B * S}), m.p("w_emb")), {B, S, D_tok});
     Var ev1 = ag.silu(ag.linear(e0, m.p("w_ev_in"), m.p("b_ev_in")));
-    Var dw = ag.dwconv_causal(ev1, m.p("kw_ev"), m.p("bdw_ev"), 4, 1);
+    // N5: optional carry-aware dwconv + causal scan (SXPL_EVENT_CARRY=1).
+    // B is n_chunks*B_seq in the batched training path; C = B / B_seq chunks share one carry chain.
+    const bool carry = m.event_carry_enabled() && B > 0 && (B % m.ev_carry_B == 0)
+                       && (B / m.ev_carry_B <= 32) && S <= 64;
+    Var dw, m_s;
+    if (carry) {
+        int64_t C = B / m.ev_carry_B, Bs = m.ev_carry_B;
+        Tensor dw_out = ag.alloc_out({B, S, C_ev}, DType::BF16).t;
+        Tensor tail_out = ag.alloc_out({Bs, m.ev_carry_T}, DType::BF16).t;
+        ParamTensor* kw = m.p("kw_ev"); ParamTensor* bd = m.p("bdw_ev");
+        const uint16_t* tail_init = (const uint16_t*)m.ev_tail_init;
+        sxpl_launch_dwconv_carry_fwd((const uint16_t*)ev1.t.ptr, (const uint16_t*)kw->w_bf16, bd->w_f32,
+                                     tail_init, (uint16_t*)dw_out.ptr, (uint16_t*)tail_out.ptr,
+                                     C, Bs, S, C_ev, 4, 1, hipStreamDefault);
+        m.b->copy_d2d(m.ev_tail_next, tail_out.ptr, tail_out.nbytes());
+        int e1i = ev1.idx;
+        dw = ag.push(dw_out, [&ag, e1i, kw, bd, tail_init, C, Bs, S, C_ev, ev1_t = ev1.t](TapeNode& self) {
+            Tensor dx = ag.alloc_out({C * Bs, S, C_ev}, DType::BF16).t;
+            sxpl_launch_dwconv_carry_dx((const uint16_t*)self.grad.ptr, (const uint16_t*)kw->w_bf16,
+                                        (uint16_t*)dx.ptr, C, Bs, S, C_ev, 4, 1, hipStreamDefault);
+            ag.acc_at_offset(e1i, 0, dx);
+            sxpl_launch_dwconv_carry_dkw((const uint16_t*)self.grad.ptr, (const uint16_t*)ev1_t.ptr,
+                                         tail_init, kw->dw_f32, bd->dw_f32,
+                                         C, Bs, S, C_ev, 4, 1, hipStreamDefault);
+        });
+    } else {
+        dw = ag.dwconv_causal(ev1, m.p("kw_ev"), m.p("bdw_ev"), 4, 1);
+    }
 
     Var u_s = ag.linear(dw, m.p("w_u_scan"), m.p("b_u_scan"));
     Var lam = ag.sigmoid(ag.linear(dw, m.p("w_lam_scan"), m.p("b_lam_scan")));
-    Var m_s = ag.causal_scan(lam, u_s);
+    if (carry) {
+        int64_t C = B / m.ev_carry_B, Bs = m.ev_carry_B;
+        Tensor m_out = ag.alloc_out({B, S, D_scan}, DType::BF16).t;
+        Tensor m_final = ag.alloc_out({Bs, D_scan}, DType::F32).t;
+        const float* m_init = (const float*)m.ev_m_init;
+        sxpl_launch_causal_scan_carry_fwd((const uint16_t*)lam.t.ptr, (const uint16_t*)u_s.t.ptr,
+                                          m_init, (uint16_t*)m_out.ptr, (float*)m_final.ptr,
+                                          C, Bs, S, D_scan, hipStreamDefault);
+        m.b->copy_d2d(m.ev_m_next, m_final.ptr, m_final.nbytes());
+        int li = lam.idx, ui = u_s.idx;
+        m_s = ag.push(m_out, [&ag, li, ui, m_init, C, Bs, S, D_scan,
+                              lam_t = lam.t, u_t = u_s.t](TapeNode& self) {
+            Tensor dlam = ag.alloc_out({C * Bs, S, D_scan}, DType::BF16).t;
+            Tensor du = ag.alloc_out({C * Bs, S, D_scan}, DType::BF16).t;
+            sxpl_launch_causal_scan_carry_bwd((const uint16_t*)self.grad.ptr,
+                                              (const uint16_t*)lam_t.ptr, (const uint16_t*)u_t.ptr,
+                                              m_init, (uint16_t*)dlam.ptr, (uint16_t*)du.ptr,
+                                              C, Bs, S, D_scan, hipStreamDefault);
+            ag.acc_at_offset(li, 0, dlam);
+            ag.acc_at_offset(ui, 0, du);
+        });
+    } else {
+        m_s = ag.causal_scan(lam, u_s);
+    }
     Var m_up = ag.linear(m_s, m.p("w_m_up"), nullptr);
     Var ev2 = ag.add(dw, m_up);
 
@@ -148,6 +198,25 @@ static bool delta_gate_env_on() {
     static const bool v = []() { const char* e = std::getenv("SXPL_DELTA_GATE"); return (e && std::atoi(e) == 0) ? 0 : 1; }();
     return v;
 }
+// E1 DAR: differentiable active routing (sparse hard Top-A forward + dense utility credit loss).
+static bool dar_enabled() {
+    static const bool v = []() { const char* e = std::getenv("SXPL_DAR"); return !(e && std::atoi(e) == 0); }();
+    return v;
+}
+// E3 conditional stability: overflow-only state norm penalty instead of unconditional mean(H^2).
+static bool stable_overflow_enabled() {
+    static const bool v = []() { const char* e = std::getenv("SXPL_STABLE_MODE"); return !(e && std::atoi(e) == 0); }();
+    return v;
+}
+static float stable_rmax() {
+    static const float v = []() { const char* e = std::getenv("SXPL_STABLE_RMAX"); return e ? (float)std::atof(e) : 200.0f; }();
+    return v;
+}
+// E2 D-AST: differentiable AST candidate-edge topology credit (sparse hard top-k forward unchanged).
+static bool dast_enabled() {
+    static const bool v = []() { const char* e = std::getenv("SXPL_DAST"); return !(e && std::atoi(e) == 0); }();
+    return v;
+}
 // v0.4 G3 active: fast/slow dual-bank state enabled AND the G2 delta gate (which produces `pre`) enabled.
 static bool g3_state_active() {
     static const bool v = fast_slow_env_on() && delta_gate_env_on();
@@ -159,6 +228,7 @@ struct InnerOut {
     Var F_next; // v0.4 G3 fast-bank state next (== Fv_in passthrough when G3 disabled)
     Tensor active_idx;
     Tensor s_fold, hard_anchor, w_edge, w_rel, nbr_idx, age_score;
+    Tensor route_loss; // E1 DAR scalar F32 loss (empty when disabled)
     // v0.5 B4 bank-only tape inputs (values only; detached from the heavy inner graph)
     bool has_g3_vals = false;
     Tensor g3_sold, g3_fold, g3_hk, g3_pre;
@@ -168,7 +238,8 @@ struct InnerOut {
 static InnerOut build_inner_chunk(
     const SXPLModel& m, ModelAutograd& ag, Tensor H_in_t, Tensor pos_in_t, Tensor z_in_t, Tensor F_in_t, Tensor ev_in_t,
     Tensor active_idx_out, Tensor cand_s_t, Tensor cand_x_t, Arena& work_act,
-    bool oasp_shared, bool gate_metrics, bool* oasp_unshared_flag_setter) {
+    bool oasp_shared, bool gate_metrics, bool* oasp_unshared_flag_setter,
+    Tensor route_loss_slot = Tensor(), Var* route_root_out = nullptr, Tensor nbr_idx_override = Tensor()) {
     (void)oasp_unshared_flag_setter;
     const ModelConfig& c = m.cfg;
     int B = (int)H_in_t.shape[0], N = (int)H_in_t.shape[1];
@@ -191,6 +262,27 @@ static InnerOut build_inner_chunk(
         Var age_s = ag.linear(age1, m.p("w_age2"), m.p("b_age2")); // [B*N, 1]
         m.b->age_select_active(age_s.t.view({B, N}), A, active_idx_out);
         out.age_score = age_s.t.view({B, N});
+        // E1 DAR: forward stays hard Top-A (bitwise unchanged). Add a differentiable dense
+        // routing-credit loss on p=softmax(age_s) using detached task-trained utility estimates
+        // from w_slp_k (which already receives LM gradients from the hard active path).
+        if (m.dar_enabled_cfg && route_loss_slot.ptr && route_root_out) {
+            const int D_q = c.d_slp_q;
+            const float tau = 4.0f; // surrogate temperature: prevents one-hot collapse; hard Top-A unchanged
+            Var p_age = ag.softmax_rows(ag.scale(ag.reshape(age_s, {B, N}), 1.0f / tau));
+            Var q_dar = ag.linear(ag.reshape(ev_in, {B * S, Ds}), m.p("w_slp_k"), m.p("b_slp_k"));
+            Var q_det = ag.constant(q_dar.t);
+            Var k_dar = ag.linear(ag.reshape(Hv_in, {B * N, Ds}), m.p("w_slp_k"), m.p("b_slp_k"));
+            Var util = ag.constant(ag.scale(
+                ag.softmax_rows(ag.reshape(
+                    ag.mean_seq(ag.scale(ag.bmm_nt(ag.reshape(q_det.t, {B, S, D_q}),
+                                                   ag.reshape(k_dar.t, {B, N, D_q})),
+                                         1.0f / std::sqrt((float)D_q))), {B, N})),
+                (float)N).t);
+            float lam_util = 0.1f, lam_cov = 0.001f, lam_budget = 0.05f;
+            *route_root_out = ag.dar_route_loss(p_age, util, lam_util, lam_cov, lam_budget,
+                                                1.0f / (float)A, route_loss_slot);
+            out.route_loss = route_loss_slot;
+        }
     } else {
         m.b->copy_d2d(active_idx_out.ptr, const_cast<SXPLModel&>(m).fixed_act_ids_ptr(B), (size_t)B * A * 4);
         Tensor age_s_flat = work_act.alloc_shape({B, N}, DType::BF16);
@@ -202,8 +294,12 @@ static InnerOut build_inner_chunk(
     Var es_v = ag.reshape(ag.linear(ag.reshape(Hv_in, {B * N, Ds}), m.p("w_es"), m.p("b_es")), {B, N, c.d_rel_emb});
     Var xq_v = ag.reshape(ag.linear(ag.reshape(Hv_in, {B * N, Ds}), m.p("w_xq"), m.p("b_xq")), {B, N, c.d_xq});
     Tensor nbr_idx = work_act.alloc_shape({B, A, K}, DType::I32);
-    m.b->ast_select_neighbors(pv_in.t.view({B, N, 3}), es_v.t.view({B, N, c.d_rel_emb}), xq_v.t.view({B, N, c.d_xq}),
-                              active_idx_out, cand_s_t, cand_x_t, k_g, k_s, k_x, nbr_idx);
+    if (nbr_idx_override.valid() && nbr_idx_override.numel() == (int64_t)B * A * K) {
+        m.b->copy_d2d(nbr_idx.ptr, nbr_idx_override.ptr, nbr_idx.nbytes());
+    } else {
+        m.b->ast_select_neighbors(pv_in.t.view({B, N, 3}), es_v.t.view({B, N, c.d_rel_emb}), xq_v.t.view({B, N, c.d_xq}),
+                                  active_idx_out, cand_s_t, cand_x_t, k_g, k_s, k_x, nbr_idx);
+    }
     Tensor rev_off = work_act.alloc_shape({B * (N + 1)}, DType::I32);
     Tensor rev_edges = work_act.alloc_shape({B * A * K}, DType::I32);
     m.b->ast_build_reverse_csr(nbr_idx, N, rev_off, rev_edges);
@@ -286,6 +382,14 @@ static InnerOut build_inner_chunk(
     Var h_start = ag.add(ag.reshape(h_act0, {B * A, Ds}), ag.scale(ag.reshape(ev_node, {B * A, Ds}), 0.5f));
 
     Var A_proj = ag.linear(ag.reshape(agg_cat, {B * A, 3 * Ds}), m.p("w_sx_a"), nullptr);
+    // E2 D-AST: forward-zero dense soft candidate-edge residual. Backward delivers downstream LM
+    // credit to w_es/w_xq for both selected and unselected S/X candidate edges, while the hard
+    // sparse top-k_s/top-k_x topology, inference and all forward activations stay bitwise identical.
+    if (m.dast_enabled_cfg && dast_enabled() && ag.enabled) {
+        Tensor m_soft = work_act.alloc_shape({B, A, Ds}, DType::BF16);
+        Var v_soft = ag.ast_dast_soft_agg(es_v, xq_v, Hv_in, active_idx_out, cand_s_t, cand_x_t, 4.0f, m_soft);
+        A_proj = ag.add(A_proj, ag.sub(v_soft, ag.constant(v_soft.t)));
+    }
     Var O_proj = ag.linear(ag.reshape(C_node, {B * A, Ds}), m.p("w_sx_o"), nullptr);
 
     Var h_k = h_start;
@@ -374,6 +478,20 @@ static Var compute_slp_logits(const SXPLModel& m, ModelAutograd& ag, Var H_prev_
     int64_t D_slp = c.d_slp_hid, D_tok = c.token_width;
 
     Var h_prev_act = ag.gather_distinct(H_prev_outer, act_idx_prev); // [B, A, Ds]
+    // E1 DAR: Dense Backpropagation straight-through path. Forward adds exact zero (h + (x-detach(x)) = h),
+    // so hard Top-A inference/logits are bitwise unchanged; backward sends LM-loss gradient through the
+    // dense softmax(AGE) readout directly into w_age1/w_age2.
+    if (m.dar_enabled_cfg && dar_enabled() && ag.enabled) {
+        int64_t N = H_prev_outer.t.shape[1];
+        Var a1 = ag.silu(ag.linear(ag.reshape(H_prev_outer, {B * N, Ds}), m.p("w_age1"), m.p("b_age1")));
+        Var as = ag.linear(a1, m.p("w_age2"), m.p("b_age2"));
+        Var pc = ag.reshape(ag.softmax_rows(ag.scale(ag.reshape(as, {B, N}), 0.25f)), {B, 1, N}); // tau=4
+        Var hd = ag.bmm_nn(pc, ag.reshape(H_prev_outer, {B, N, Ds})); // [B, 1, Ds]
+        Tensor ones_t = ag.alloc_out({B, A, 1}, DType::BF16).t;
+        ag.b->fill(ones_t, 1.0f);
+        Var hd_rep = ag.bmm_nn(ag.constant(ones_t), hd); // [B, A, Ds]
+        h_prev_act = ag.add(h_prev_act, ag.sub(hd_rep, ag.constant(hd_rep.t)));
+    }
     Var q_n = ag.rmsnorm(ag.linear(ag.reshape(v_t_c, {B * S, C_ev}), m.p("w_slp_q"), m.p("b_slp_q")), m.p("w_q_norm"));
     Var k_n = ag.linear(ag.reshape(h_prev_act, {B * A, Ds}), m.p("w_slp_k"), m.p("b_slp_k"));
     Var scores_tn = ag.scale(ag.bmm_nt(ag.reshape(q_n, {B, S, D_q}), ag.reshape(k_n, {B, A, D_q})), 1.0f / std::sqrt((float)D_q));
@@ -397,6 +515,9 @@ struct BridgeCtl {
     bool ran = false;
     ModelAutograd* iag = nullptr;
     Var rH, rP, rZ, rF;
+    Var rRoute;                       // E1 DAR route-loss root (optional)
+    bool has_route = false;
+    float route_seed = 0.0f;
     int oH = -1, oP = -1, oZ = -1, oF = -1;
     int pH = -1, pP = -1, pZ = -1, pEV = -1, pF = -1;
     size_t* ig_peak_ptr = nullptr;
@@ -417,6 +538,11 @@ static void run_bridge_once(ModelAutograd* outer_ag, Arena* inner_grad_arena, Br
     std::vector<Var> iroots = {ctl->rH, ctl->rP, ctl->rZ};
     std::vector<Tensor> grads = {grad_at(ctl->oH), grad_at(ctl->oP), grad_at(ctl->oZ)};
     if (ctl->oF >= 0) { iroots.push_back(ctl->rF); grads.push_back(grad_at(ctl->oF)); }
+    if (ctl->has_route && ctl->rRoute.idx >= 0) {
+        Tensor rseed = inner_grad_arena->alloc_shape({1}, DType::BF16);
+        outer_ag->b->fill(rseed, ctl->route_seed);
+        iroots.push_back(ctl->rRoute); grads.push_back(rseed);
+    }
     static bool prof_node = (getenv("SXPL_NODE_PROF") != nullptr);
     static bool prof_node_done = false;
     static int prof_skip = getenv("SXPL_NODE_PROF_SKIP") ? atoi(getenv("SXPL_NODE_PROF_SKIP")) : 0;
@@ -448,7 +574,46 @@ static void run_bridge_once(ModelAutograd* outer_ag, Arena* inner_grad_arena, Br
 
 } // namespace
 
+// N5 Event Encoder Carry State: optional persistent dwconv tail + FP32 causal scan state.
+// N5: default ON (boundary CE 10.4216 -> 10.3844, boundary-interior gap +0.0086 -> -0.0354);
+// SXPL_EVENT_CARRY=0 restores ORIG reset-per-chunk Event Encoder bitwise.
+static bool event_carry_env_on() {
+    static const bool v = []() { const char* e = std::getenv("SXPL_EVENT_CARRY"); return !(e && std::atoi(e) == 0); }();
+    return v;
+}
+void SXPLModel::init_event_carry(int B) {
+    release_event_carry();
+    if (!event_carry_env_on() || !b || b->type() != DeviceType::HIP || B <= 0 || cfg.chunk_size > 64) return;
+    ev_carry_B = B;
+    ev_carry_D = cfg.d_state_scan;
+    ev_carry_T = (4 - 1) * 1 * cfg.d_ev; // kw_ev=4, dil=1
+    size_t mb = (size_t)ev_carry_B * ev_carry_D * 4;
+    size_t tb = (size_t)ev_carry_B * ev_carry_T * 2;
+    ev_m_init = b->malloc_raw(mb); ev_m_next = b->malloc_raw(mb);
+    ev_tail_init = b->malloc_raw(tb); ev_tail_next = b->malloc_raw(tb);
+    reset_event_carry();
+}
+void SXPLModel::reset_event_carry() {
+    if (!b) return;
+    if (ev_m_init) b->memset_raw(ev_m_init, 0, (size_t)ev_carry_B * ev_carry_D * 4);
+    if (ev_tail_init) b->memset_raw(ev_tail_init, 0, (size_t)ev_carry_B * ev_carry_T * 2);
+}
+void SXPLModel::commit_event_carry() {
+    if (!b || !ev_m_init) return;
+    b->copy_d2d(ev_m_init, ev_m_next, (size_t)ev_carry_B * ev_carry_D * 4);
+    b->copy_d2d(ev_tail_init, ev_tail_next, (size_t)ev_carry_B * ev_carry_T * 2);
+}
+void SXPLModel::release_event_carry() {
+    if (b) {
+        for (void** p : {&ev_m_init, &ev_m_next, &ev_tail_init, &ev_tail_next}) {
+            if (*p) { b->free_raw(*p); *p = nullptr; }
+        }
+    }
+    ev_carry_B = ev_carry_D = ev_carry_T = 0;
+}
+
 void SXPLModel::release() {
+    release_event_carry();
     for (void** ptr : {&cand_s_dev_, &cand_x_dev_, &init_ids_dev_, &default_act_dev_, &fixed_act_dev_,
                        &pack_i32_dev_, &pack_f32_dev_}) {
         if (*ptr) {
@@ -585,6 +750,7 @@ void SXPLModel::init(Backend* backend, const ModelConfig& c, uint64_t seed, bool
     inner_act_ = std::make_unique<Arena>();
     inner_grad_ = std::make_unique<Arena>();
     configure_arenas(512ULL << 20, 128ULL << 20, 2ULL << 30, 256ULL << 20);
+    init_event_carry(1); // N5: default ON; callers with B>1 re-init to exact batch size
     if (init_w) init_weights(seed);
 }
 
@@ -592,15 +758,15 @@ void SXPLModel::configure_arenas(size_t outer_act_bytes, size_t outer_grad_bytes
                                 size_t inner_act_bytes, size_t inner_grad_bytes) {
     bool is_cpu = (b->type() == DeviceType::CPU);
     int dev = b->hip_device_id();
-    outer_act_->init(outer_act_bytes, is_cpu, dev);
-    outer_grad_->init(outer_grad_bytes, is_cpu, dev);
-    inner_act_->init(inner_act_bytes, is_cpu, dev);
-    inner_grad_->init(inner_grad_bytes, is_cpu, dev);
+    outer_act_->init(outer_act_bytes, is_cpu, dev, b);
+    outer_grad_->init(outer_grad_bytes, is_cpu, dev, b);
+    inner_act_->init(inner_act_bytes, is_cpu, dev, b);
+    inner_grad_->init(inner_grad_bytes, is_cpu, dev, b);
     // v0.5 B4 bank-only tape arenas: small fixed budget (only G3 bank states/grads, not full chunk activations).
     if (!bank_act_) bank_act_ = std::make_unique<Arena>();
     if (!bank_grad_) bank_grad_ = std::make_unique<Arena>();
-    bank_act_->init(896ULL << 20, is_cpu, dev);
-    bank_grad_->init(800ULL << 20, is_cpu, dev);
+    bank_act_->init(896ULL << 20, is_cpu, dev, b);
+    bank_grad_->init(800ULL << 20, is_cpu, dev, b);
 }
 
 void SXPLModel::init_weights(uint64_t seed) {
@@ -778,6 +944,7 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
     const ModelConfig& c = cfg;
     int B = in.B, N = cur_N, A = c.active_nodes, S = c.chunk_size, V = c.vocab, Ds = c.state_width;
     int n_chunks_total = in.n_chunks;
+    if (event_carry_env_on() && (!event_carry_enabled() || ev_carry_B != B)) init_event_carry(B);
     static const bool launch_count = (std::getenv("SXPL_LAUNCH_COUNT") != nullptr);
     if (launch_count) { sxpl_klaunch_reset(); sxpl_gemm_reset(); }
     seg_chunks = std::max(1, std::min(seg_chunks, n_chunks_total));
@@ -824,7 +991,7 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
     }
     double n_lm = std::max<int64_t>(1, cached_n_lm_), n_ast = std::max<int64_t>(1, cached_n_ast_), n_rec = std::max<int64_t>(1, cached_n_rec_);
 
-    double tot_lm_sum = 0, tot_ast_sum = 0, tot_cons_sum = 0, tot_rec_sum = 0, tot_stab_sum = 0;
+    double tot_lm_sum = 0, tot_ast_sum = 0, tot_cons_sum = 0, tot_rec_sum = 0, tot_stab_sum = 0, tot_route_sum = 0, tot_cfd_sum = 0;
     double min_den_all = 1e9, unit_err = 0, cross_std = 0, grp_mean = 0;
     int grp_max = 0;
     int64_t tot_top1_ok = 0, tot_top1_cnt = 0;
@@ -912,6 +1079,13 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
     }
 
     size_t ig_peak_obs = 0;
+    static const float dar_route_w = []() {
+        const char* e = std::getenv("SXPL_DAR_ROUTE_W");
+        return e ? (float)std::atof(e) : 0.2f;
+    }();
+    const bool dar_on = dar_enabled() && dar_enabled_cfg && age_enabled_cfg && lw.route > 0.0f;
+    const float route_seed = dar_on ? dar_route_w : 0.0f;
+
     for (int seg = 0; seg < n_segs; ++seg) {
         outer_act_->reset(); outer_grad_->reset(); inner_act_->reset(); inner_grad_->reset();
 
@@ -961,7 +1135,7 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
         struct LmLog { Tensor loss_sum, pred; int c_global; };
         struct SLabel { Tensor loss_sum; };
         std::vector<LmLog> lm_logs;
-        std::vector<Tensor> ast_sums, rec_sums, cons_vals, stab_vals;
+        std::vector<Tensor> ast_sums, rec_sums, cons_vals, stab_vals, route_vals, cfd_vals;
 
         auto ft0 = Clock::now();
         Var last_bH_outer;
@@ -983,6 +1157,7 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
                 ev_leaf_vt.push_back(ev_vt); ev_leaf_msg.push_back(ev.ev_msg); ev_leaf_rl.push_back(ev_rlog);
             } else {
                 ev = encode_chunk_events(*this, outer_ag, tok_c);
+                commit_event_carry(); // N5: sequential carry path
                 ev_vt = ev.v_t; ev_rlog = ev.r_logits;
             }
 
@@ -992,9 +1167,15 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
             iag->init(b, inner_act_.get(), inner_grad_.get());
             iag->enabled = true;
 
+            Tensor lroute_slot = dar_on ? outer_act_->alloc_shape({1}, DType::F32) : Tensor();
+            Var route_root;
             InnerOut iout = build_inner_chunk(*this, *iag, H_cur_t, P_cur_t, Z_cur_t, F_cur_t,
                                               ev.ev_msg.t.view({B, S, Ds}), active_idx_buf,
-                                              cand_s_t, cand_x_t, *inner_act_, oasp_enabled_cfg, compute_gate_metrics, nullptr);
+                                              cand_s_t, cand_x_t, *inner_act_, oasp_enabled_cfg, compute_gate_metrics, nullptr,
+                                              lroute_slot, &route_root);
+            if (iout.route_loss.ptr) {
+                route_vals.push_back(iout.route_loss);
+            }
             min_den_all = std::min(min_den_all, iout.min_den);
 
             if (bank_active && iout.has_g3_vals) {
@@ -1034,6 +1215,9 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
             auto ctl = std::make_shared<BridgeCtl>();
             ctl->ig_peak_ptr = &ig_peak_obs;
             ctl->iag = iag; ctl->rH = iout.H_next; ctl->rP = iout.pos_next; ctl->rZ = iout.z_next;
+            if (iout.route_loss.ptr && route_root.idx >= 0) {
+                ctl->rRoute = route_root; ctl->has_route = true; ctl->route_seed = route_seed;
+            }
             ctl->pH = pH_outer; ctl->pP = pP_outer; ctl->pZ = pZ_outer; ctl->pEV = ev.ev_msg.idx;
             ModelAutograd* oag_ptr = &outer_ag;
             Arena* igrad_ptr = inner_grad_.get();
@@ -1055,6 +1239,16 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
             Var logits_c = compute_slp_logits(*this, outer_ag, Var(H_cur_t, pH_outer), act_prev_t, ev_vt);
             Tensor logits_2d = logits_c.t.view({B * S, V});
 
+            // E4 CFD: counterfactual dependency margin loss on paired answer positions.
+            if (lw.cfd > 0.0f && in.cfd_pairs > 0 && c_glob == in.cfd_chunk && in.cfd_slot >= 0 && in.cfd_slot < S) {
+                Tensor lcfd = outer_act_->alloc_shape({1}, DType::F32);
+                Tensor tgt_c = slice_chunk_flat(in.targets_lm_i32, c_glob, B, S);
+                float gscale = lw.cfd / (float)(2 * in.cfd_pairs);
+                Var cr = outer_ag.pair_cfd_loss(Var(logits_2d, logits_c.idx), tgt_c, in.cfd_pairs, S, in.cfd_slot,
+                                                2.0f, gscale, lcfd);
+                loss_roots.push_back(cr);
+                cfd_vals.push_back(lcfd);
+            }
             // LM CE
             if (lw.lm > 0.0f) {
                 Tensor loss_s = outer_act_->alloc_shape({1}, DType::F32);
@@ -1108,10 +1302,17 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
 
         if (lw.stable > 0.0f && has_last_bH) {
             Tensor lstab = outer_act_->alloc_shape({1}, DType::F32);
-            float gscale = lw.stable * 2.0f / (float)(B * N * Ds * std::max(1, n_c_seg));
-            Var sr = outer_ag.stable_mean_sq(last_bH_outer, lstab, gscale, 1.0f / (float)(B * N * Ds));
-            loss_roots.push_back(sr);
-            stab_vals.push_back(lstab);
+            if (stable_overflow_enabled()) {
+                float gscale = lw.stable / (float)(B * std::max(1, n_c_seg));
+                Var sr = outer_ag.stable_overflow(last_bH_outer, lstab, stable_rmax(), gscale);
+                loss_roots.push_back(sr);
+                stab_vals.push_back(lstab);
+            } else {
+                float gscale = lw.stable * 2.0f / (float)(B * N * Ds * std::max(1, n_c_seg));
+                Var sr = outer_ag.stable_mean_sq(last_bH_outer, lstab, gscale, 1.0f / (float)(B * N * Ds));
+                loss_roots.push_back(sr);
+                stab_vals.push_back(lstab);
+            }
         }
 
         b->synchronize();
@@ -1168,7 +1369,7 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
 
         if (read_losses) {
             // Pack all scalar losses into one F32 device buffer (1 D2H) and preds/targets into one I32 buffer (1 D2H).
-            size_t n_f = lm_logs.size() + ast_sums.size() + rec_sums.size() + cons_vals.size() + stab_vals.size();
+            size_t n_f = lm_logs.size() + ast_sums.size() + rec_sums.size() + cons_vals.size() + stab_vals.size() + route_vals.size() + cfd_vals.size();
             size_t n_lgt = (size_t)lm_logs.size() * (size_t)B * S;
             ensure_pack_bufs(2 * n_lgt, n_f + 8);
             char* fp = (char*)pack_f32_dev_;
@@ -1179,17 +1380,22 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
             for (auto& t : rec_sums) push_f32(t);
             for (auto& t : cons_vals) push_f32(t);
             for (auto& t : stab_vals) push_f32(t);
+            for (auto& t : route_vals) push_f32(t);
+            for (auto& t : cfd_vals) push_f32(t);
             std::vector<float> fh(fi > 0 ? fi : 1, 0.0f);
             if (fi > 0) b->copy_d2h(fh.data(), pack_f32_dev_, fi * 4);
             size_t idx = 0;
-            double ls_lm = 0, ls_ast = 0, ls_rec = 0, ls_cons = 0, ls_stab = 0;
+            double ls_lm = 0, ls_ast = 0, ls_rec = 0, ls_cons = 0, ls_stab = 0, ls_route = 0;
             for (size_t k = 0; k < lm_logs.size(); ++k) ls_lm += (double)fh[idx++];
             for (size_t k = 0; k < ast_sums.size(); ++k) ls_ast += (double)fh[idx++];
             for (size_t k = 0; k < rec_sums.size(); ++k) ls_rec += (double)fh[idx++];
             double csum = 0; for (size_t k = 0; k < cons_vals.size(); ++k) csum += (double)fh[idx++];
             double ssum = 0; for (size_t k = 0; k < stab_vals.size(); ++k) ssum += (double)fh[idx++];
+            double rsum = 0; for (size_t k = 0; k < route_vals.size(); ++k) rsum += (double)fh[idx++];
+            double fsum = 0; for (size_t k = 0; k < cfd_vals.size(); ++k) fsum += (double)fh[idx++];
             if (!cons_vals.empty()) ls_cons = csum;
             if (!stab_vals.empty()) ls_stab = ssum;
+            if (!route_vals.empty()) ls_route = rsum;
             if (lm_logs.size() > 0) {
                 char* ib = (char*)pack_i32_dev_;
                 size_t nch1 = (size_t)lm_logs.size() * B * S;
@@ -1210,6 +1416,8 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
             tot_lm_sum += ls_lm; tot_ast_sum += ls_ast; tot_rec_sum += ls_rec;
             if (!cons_vals.empty()) tot_cons_sum += ls_cons / (double)cons_vals.size();
             if (!stab_vals.empty()) tot_stab_sum += ls_stab / (double)stab_vals.size();
+            if (!route_vals.empty()) tot_route_sum += ls_route / (double)route_vals.size();
+            if (!cfd_vals.empty()) tot_cfd_sum += fsum / (double)cfd_vals.size();
         }
         if (compute_gate_metrics) {
             compute_gate_pos_stats(b, last_pos_t, last_act_for_h, B, N, A, c.n_anchors, last_ha_t, last_H_t,
@@ -1261,8 +1469,11 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
         out.loss_cons = tot_cons_sum / std::max(1, n_segs);
         out.loss_recover = tot_rec_sum / n_rec;
         out.loss_stable = tot_stab_sum / std::max(1, n_segs);
+        out.loss_route = tot_route_sum / std::max(1, n_segs);
+        out.loss_cfd = tot_cfd_sum / std::max(1, n_segs);
         out.loss_total = lw.lm * out.loss_lm + lw.ast * out.loss_ast + lw.cons * out.loss_cons
-                       + lw.recover * out.loss_recover + lw.stable * out.loss_stable;
+                       + lw.recover * out.loss_recover + lw.stable * out.loss_stable
+                       + (dar_on ? route_seed : 0.0f) * out.loss_route + lw.cfd * out.loss_cfd;
         out.top1_acc = tot_top1_cnt > 0 ? (double)tot_top1_ok / (double)tot_top1_cnt : 0.0;
     }
     out.forward_ms = fwd_ms_sum;
@@ -1289,6 +1500,7 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
         }
     }
     (void)wall0;
+    commit_event_carry(); // N5: carry enters next step detached (T-BPTT cut at step boundary)
     return out;
 }
 
@@ -1301,6 +1513,8 @@ StepOutput SXPLModel::eval_loss(const StepInputs& in, const LossWeights& lw) {
     int B = in.B, N = cur_N, A = c.active_nodes, S = c.chunk_size, V = c.vocab, Ds = c.state_width;
     ensure_static_dev(B);
     ensure_cand_pools(N);
+    if (event_carry_env_on() && (!event_carry_enabled() || ev_carry_B != B)) init_event_carry(B);
+    reset_event_carry();
 
     outer_act_->reset(); inner_act_->reset();
     Tensor cand_s_t(cand_s_dev_, DType::I32, {N, 64}, false);
@@ -1343,6 +1557,7 @@ StepOutput SXPLModel::eval_loss(const StepInputs& in, const LossWeights& lw) {
         outer_act_->restore(mo); inner_act_->restore(mi);
         Tensor tok_c = slice_chunk_3d(in.tokens_i32, cc, B, S, 1);
         EventOut ev = encode_chunk_events(*this, ag, tok_c);
+        commit_event_carry(); // N5: carry across chunks in eval/inference path
         Tensor act_buf = inner_act_->alloc_shape({B, A}, DType::I32);
         InnerOut iout = build_inner_chunk(*this, iag, H_hold, P_hold, Z_hold, F_hold, ev.ev_msg.t.view({B, S, Ds}),
                                           act_buf, cand_s_t, cand_x_t, *inner_act_, oasp_enabled_cfg, false, nullptr);
@@ -1394,6 +1609,7 @@ double SXPLModel::eval_relation_top1(const StepInputs& in, const std::vector<int
         outer_act_->restore(mo);
         Tensor tok_c = slice_chunk_3d(in.tokens_i32, cc, B, S, 1);
         EventOut ev = encode_chunk_events(*this, ag, tok_c);
+        commit_event_carry(); // N5: carry across chunks in eval/inference path
         auto rl = b->to_host_vec<float>(ev.r_logits.t); // [B*S, 7]
         const int32_t* th = targets_ast_host.data() + (size_t)cc * B * S;
         for (int i = 0; i < B * S; ++i) {
@@ -1426,6 +1642,8 @@ void SXPLModel::forward_logits_only(const StepInputs& in, Tensor out_logits, Man
     int B = in.B, N = cur_N, A = c.active_nodes, S = c.chunk_size, V = c.vocab, Ds = c.state_width;
     ensure_static_dev(B);
     ensure_cand_pools(N);
+    if (event_carry_env_on() && (!event_carry_enabled() || ev_carry_B != B)) init_event_carry(B);
+    reset_event_carry();
 
     outer_act_->reset(); inner_act_->reset();
     Tensor cand_s_t(cand_s_dev_, DType::I32, {N, 64}, false);
@@ -1498,6 +1716,7 @@ void SXPLModel::forward_logits_only(const StepInputs& in, Tensor out_logits, Man
         ModelAutograd iag_c; iag_c.init(b, inner_act_.get(), outer_grad_.get()); iag_c.enabled = false;
         Tensor tok_c = slice_chunk_3d(in.tokens_i32, cc, B, S, 1);
         EventOut ev = encode_chunk_events(*this, ag_c, tok_c);
+        commit_event_carry(); // N5: carry across chunks in relation eval
         Tensor act_buf = inner_act_->alloc_shape({B, A}, DType::I32);
         InnerOut iout = build_inner_chunk(*this, iag_c, H_hold, P_hold, Z_hold, F_hold, ev.ev_msg.t.view({B, S, Ds}),
                                           act_buf, cand_s_t, cand_x_t, *inner_act_, oasp_enabled_cfg, false, nullptr);
@@ -1581,9 +1800,11 @@ void SXPLModel::make_initial_state_tensors(int B, Arena& arena, Tensor& H, Tenso
 }
 
 void SXPLModel::infer_chunk(const Tensor& ids_in_BS, Tensor& H_io, Tensor& pos_io, Tensor& z_io, Tensor& act_idx_io, Tensor& F_io,
-                            Tensor& logits_out, Arena& scratch_arena, bool commit_state) {
+                            Tensor& logits_out, Arena& scratch_arena, bool commit_state,
+                            Tensor nbr_idx_override, Tensor* w_edge_out, Tensor* nbr_idx_out, int active_len) {
     const ModelConfig& c = cfg;
     int B = (int)ids_in_BS.shape[0], S = (int)ids_in_BS.shape[1];
+    bool last_only = (active_len > 0);
     int N = (int)H_io.shape[1], V = c.vocab, Ds = c.state_width;
     ensure_cand_pools(N);
     // Local arena mark on caller scratch_arena
@@ -1595,6 +1816,7 @@ void SXPLModel::infer_chunk(const Tensor& ids_in_BS, Tensor& H_io, Tensor& pos_i
     Tensor cand_x_t(cand_x_dev_, DType::I32, {N, 48}, false);
     bool has_F = F_io.valid() && F_io.numel() == (int64_t)B * N * Ds;
 
+    // Event Encoder + inner chunk must see all S events (attn_ns softmax spans S tokens).
     EventOut ev = encode_chunk_events(*this, ag, ids_in_BS.view({B, S}));
     Tensor act_buf = scratch_arena.alloc_shape({B, c.active_nodes}, DType::I32);
     Tensor F_zero;
@@ -1604,8 +1826,24 @@ void SXPLModel::infer_chunk(const Tensor& ids_in_BS, Tensor& H_io, Tensor& pos_i
     }
     Tensor F_in = has_F ? F_io.view({B, N, Ds}) : F_zero;
     InnerOut iout = build_inner_chunk(*this, iag, H_io.view({B, N, Ds}), pos_io.view({B, N, 3}), z_io.view({B, N, 4}), F_in,
-                                      ev.ev_msg.t.view({B, S, Ds}), act_buf, cand_s_t, cand_x_t, scratch_arena, oasp_enabled_cfg, false, nullptr);
-    Var logits = compute_slp_logits(*this, ag, Var(H_io.view({B, N, Ds}), -1), act_idx_io, ev.v_t);
+                                      ev.ev_msg.t.view({B, S, Ds}), act_buf, cand_s_t, cand_x_t, scratch_arena, oasp_enabled_cfg, false,
+                                      nullptr, Tensor(), nullptr, nbr_idx_override);
+    if (w_edge_out) b->copy_d2d(w_edge_out->ptr, iout.w_edge.ptr, w_edge_out->nbytes());
+    if (nbr_idx_out) b->copy_d2d(nbr_idx_out->ptr, iout.nbr_idx.ptr, nbr_idx_out->nbytes());
+    Var v_slp = ev.v_t;
+    if (last_only) {
+        // N7: SLP body is strictly per-token (softmax over A nodes, never over S), so only the
+        // final token's [B,1,C_ev] slice is needed; this cuts SLP + tied LM-head GEMM by S times.
+        int64_t C_ev = ev.v_t.t.shape[2];
+        Tensor last = scratch_arena.alloc_shape({B, 1, C_ev}, DType::BF16);
+        size_t row_bytes = (size_t)C_ev * 2;
+        for (int64_t bi = 0; bi < B; ++bi) {
+            size_t off = (size_t)(bi * S + (S - 1)) * row_bytes;
+            b->copy_d2d((char*)last.ptr + bi * row_bytes, (const char*)ev.v_t.t.ptr + off, row_bytes);
+        }
+        v_slp = ag.constant(last);
+    }
+    Var logits = compute_slp_logits(*this, ag, Var(H_io.view({B, N, Ds}), -1), act_idx_io, v_slp);
     b->copy_d2d(logits_out.ptr, logits.t.ptr, logits_out.nbytes());
     if (commit_state) {
         b->copy_d2d(H_io.ptr, iout.H_next.t.ptr, H_io.nbytes());

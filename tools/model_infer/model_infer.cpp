@@ -138,6 +138,73 @@ int main(int argc, char** argv) {
             return 0;
         }
 
+        if (mode == "diag") {
+            // P3-GEN-ROOT read-only diagnostic: teacher-forcing vs autoregressive per-position signal.
+            std::string in_path = args.gs("input_jsonl", "");
+            std::string out_path = args.gs("out_jsonl", "");
+            std::ifstream f(in_path);
+            std::ofstream of(out_path, std::ios::trunc);
+            if (!f || !of) throw std::runtime_error("Cannot open diag input/output");
+            std::string line;
+            while (std::getline(f, line)) {
+                if (line.empty()) continue;
+                std::string id, prompt, target, tag;
+                json_get_string(line, "id", id);
+                json_get_string(line, "prompt", prompt);
+                json_get_string(line, "target", target);
+                json_get_string(line, "tag", tag);
+                int mnew = 16; json_get_int(line, "max_new", mnew);
+                auto ids = tok.encode(prompt);
+                auto tgt = tok.encode(target);
+                int target_id = tgt.empty() ? -1 : tgt[0];
+                // Teacher forcing: logits at each prefix position (predict next real token).
+                of << "{\"id\":\"" << jesc(id) << "\",\"tag\":\"" << jesc(tag) << "\",\"prompt_len\":" << ids.size()
+                   << ",\"tf\":[";
+                double tf_ce = 0.0, tf_p_tgt = 0.0;
+                int tf_hit = 0, tf_n = 0;
+                for (size_t k = 1; k < ids.size(); ++k) {
+                    std::vector<int32_t> pref(ids.begin(), ids.begin() + k);
+                    auto lg = gen->prompt_logits(b, *sx, pref);
+                    double mx = -1e30;
+                    for (float v : lg) if ((double)v > mx) mx = v;
+                    double sum = 0.0;
+                    for (float v : lg) sum += std::exp((double)v - mx);
+                    int pred = NativeGenerator::argmax_logits(lg.data(), (int)lg.size());
+                    int gold = ids[k];
+                    double p = std::exp((double)lg[gold] - mx) / sum;
+                    double ce = -std::log(std::max(1e-12, p));
+                    tf_ce += ce; tf_hit += (pred == gold); ++tf_n;
+                    (void)tf_p_tgt;
+                    if (k > 1) of << ',';
+                    of << "{\"pos\":" << k << ",\"gold\":" << gold << ",\"pred\":" << pred
+                       << ",\"p\":\"" << p << "\",\"ce\":\"" << ce << "\"}";
+                }
+                if (target_id >= 0) {
+                    auto lgf = gen->prompt_logits(b, *sx, ids);
+                    double mx = -1e30;
+                    for (float v : lgf) if ((double)v > mx) mx = v;
+                    double sum = 0.0;
+                    for (float v : lgf) sum += std::exp((double)v - mx);
+                    tf_p_tgt = std::exp((double)lgf[target_id] - mx) / sum;
+                }
+                of << "],\"tf_mean_ce\":\"" << (tf_n ? tf_ce / tf_n : 0.0) << "\",\"tf_top1\":\"" << (tf_n ? (double)tf_hit / tf_n : 0.0)
+                   << "\",\"tf_p_target\":\"" << tf_p_tgt << "\",\"ar\":[";
+                auto tr = gen->generate_trace(b, *sx, ids, mnew, 14, target_id);
+                for (size_t i = 0; i < tr.size(); ++i) {
+                    if (i) of << ',';
+                    of << "{\"step\":" << tr[i].step << ",\"next_id\":" << tr[i].next_id
+                       << ",\"fill\":" << tr[i].cur_fill << ",\"entropy\":\"" << tr[i].entropy
+                       << "\",\"top1_p\":\"" << tr[i].top1_p << "\",\"p_target\":\"" << tr[i].p_target
+                       << "\",\"h_norm\":\"" << tr[i].h_norm << "\",\"h_delta\":\"" << tr[i].h_delta << "\"}";
+                }
+                of << "]}\n";
+                of.flush();
+                printf("[diag] %s done tf_n=%d ar_n=%zu\n", id.c_str(), tf_n, tr.size());
+            }
+            printf("[diag] DONE\n");
+            return 0;
+        }
+
         if (mode == "batch_jsonl") {
             std::string in_path = args.gs("input_jsonl", "");
             std::string out_path = args.gs("out_jsonl", "");
@@ -167,10 +234,50 @@ int main(int argc, char** argv) {
                 }
                 std::string raw = tok.decode(out, false);
                 std::string clean = tok.decode(out, true);
+                std::string diag;
+                if (!is_base && std::getenv("SXPL_DIAG_LOGITS")) {
+                    auto lg = gen->prompt_logits(b, *sx, ids);
+                    double mx = -1e30;
+                    for (float v : lg) if ((double)v > mx) mx = v;
+                    double sum = 0.0;
+                    std::vector<double> pr(lg.size());
+                    for (size_t i = 0; i < lg.size(); ++i) { pr[i] = std::exp((double)lg[i] - mx); sum += pr[i]; }
+                    double ent = 0.0;
+                    for (double p : pr) { double q = p / sum; ent -= q * std::log(q); }
+                    std::vector<int> idx(lg.size());
+                    std::iota(idx.begin(), idx.end(), 0);
+                    std::partial_sort(idx.begin(), idx.begin() + 5, idx.end(),
+                                      [&](int x, int y) { return lg[x] > lg[y]; });
+                    std::vector<int> top(5);
+                    for (int i = 0; i < 5; ++i) top[i] = idx[i];
+                    char buf[512];
+                    snprintf(buf, sizeof(buf),
+                             ",\"diag\":{\"top1\":%d,\"top1_p\":%.5f,\"top2\":%d,\"top2_p\":%.5f,\"top3\":%d,\"top3_p\":%.5f,\"top4\":%d,\"top4_p\":%.5f,\"top5\":%d,\"top5_p\":%.5f,\"entropy\":%.4f,\"pA\":%.6f,\"pB\":%.6f,\"pC\":%.6f,\"pD\":%.6f,\"pEOS\":%.6f,\"logit_A\":%.3f,\"logit_B\":%.3f,\"logit_C\":%.3f,\"logit_D\":%.3f,\"logit_EOS\":%.3f}",
+                             top[0], pr[top[0]] / sum, top[1], pr[top[1]] / sum,
+                             top[2], pr[top[2]] / sum, top[3], pr[top[3]] / sum,
+                             top[4], pr[top[4]] / sum, ent,
+                             pr[48] / sum, pr[49] / sum, pr[50] / sum, pr[51] / sum, pr[14] / sum,
+                             lg[48], lg[49], lg[50], lg[51], lg[14]);
+                    diag = buf;
+                    if (const char* sf = std::getenv("SXPL_DIAG_STATE_FILE")) {
+                        std::vector<uint16_t> hs(gen->H_s.numel());
+                        b->copy_d2h(hs.data(), gen->H_s.ptr, hs.size() * 2);
+                        std::ofstream hf(sf, std::ios::binary | std::ios::app);
+                        int64_t ne = (int64_t)hs.size();
+                        hf.write((const char*)&ne, sizeof(ne));
+                        hf.write((const char*)hs.data(), (std::streamsize)(hs.size() * 2));
+                    }
+                    if (const char* lf2 = std::getenv("SXPL_DIAG_LOGITS_FILE")) {
+                        std::ofstream gf(lf2, std::ios::binary | std::ios::app);
+                        int64_t nv = (int64_t)lg.size();
+                        gf.write((const char*)&nv, sizeof(nv));
+                        gf.write((const char*)lg.data(), (std::streamsize)(lg.size() * sizeof(float)));
+                    }
+                }
                 of << "{\"id\":\"" << jesc(meta_id) << "\",\"prompt\":\"" << jesc(prompt)
                    << "\",\"pred_raw\":\"" << jesc(raw) << "\",\"pred_clean\":\"" << jesc(clean)
                    << "\",\"prefill_ms\":" << pre_ms << ",\"decode_ms_per_tok\":" << dec_ms
-                   << ",\"n_new\":" << out.size() << "}\n";
+                   << ",\"n_new\":" << out.size() << diag << "}\n";
                 pre_sum += pre_ms; dec_sum += dec_ms;
                 ++cnt;
                 if (cnt % 50 == 0) { of.flush(); printf("[infer batch] %d done avg_prefill=%.2fms avg_dec_ms=%.3f\n", cnt, pre_sum / cnt, dec_sum / cnt); }

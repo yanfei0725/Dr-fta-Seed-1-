@@ -1,0 +1,8 @@
+# l c sigma dir p_mass n_tokens n_docs n_pairs
+0	7	0	K:\SXPL4D\data\p1_ans_micro\qa_bucket_v2	0.250000	130661	1	0
+0	0	0	K:\SXPL4D\data\buckets_train\L0_C0_S0	0.125000	57237722	252604	0
+0	1	0	K:\SXPL4D\data\buckets_train\L0_C1_S0	0.100000	4105958	14421	0
+0	2	0	K:\SXPL4D\data\buckets_train\L0_C2_S0	0.100000	33390401	143404	0
+0	3	0	K:\SXPL4D\data\buckets_train\L0_C3_S0	0.100000	4696649	31552	0
+0	5	0	K:\SXPL4D\data\buckets_train\L0_C5_S0	0.150000	13574333	84629	1098
+0	6	0	K:\SXPL4D\data\buckets_train\L0_C6_S0	0.175000	35156340	237443	181484

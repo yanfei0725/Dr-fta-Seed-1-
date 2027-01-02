@@ -9,6 +9,7 @@
 #include "core/sxw.hpp"
 #include "language/tokenizer.hpp"
 #include "hip/hip_backend.hpp"
+#include "core/hip_kernel_api.h"
 #include <hip/hip_runtime.h>
 #include <windows.h>
 #include <cstdio>
@@ -18,6 +19,8 @@
 #include <vector>
 #include <map>
 #include <unordered_map>
+#include <sstream>
+#include <fstream>
 #include <memory>
 #include <fstream>
 #include <sstream>
@@ -81,40 +84,133 @@ inline void build_blapo_for_pool(BlapoOptimizer& opt, TensorPool& pool, int diag
     }
 }
 
-inline void save_blapo_state(const BlapoOptimizer::StateSnapshot& st, const std::string& path) {
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
-    if (!f) throw std::runtime_error("Cannot write BLAPO state: " + path);
-    auto wr_i32 = [&](int32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+// N2: BLAPO State v2 with name-aware signature, DLL version, exact array lengths and checksum.
+inline const TensorPool* g_blapo_state_pool = nullptr;
+namespace blapo_v2_detail {
+inline uint64_t fnv1a(const void* data, size_t n) {
+    const uint8_t* p = (const uint8_t*)data;
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= 1099511628211ull; }
+    return h;
+}
+inline uint64_t state_signature_hash(const BlapoOptimizer::StateSnapshot& st, int version, const TensorPool* pool) {
+    uint64_t h = fnv1a(&version, 4);
+    for (size_t i = 0; i < st.signature.size(); ++i) {
+        const auto& s = st.signature[i];
+        h ^= fnv1a(&s.n, 4); h *= 1099511628211ull;
+        h ^= fnv1a(&s.k, 4); h *= 1099511628211ull;
+        h ^= fnv1a(&s.gid, 4); h *= 1099511628211ull;
+        if (pool && i < pool->params().size()) {
+            const auto& nm = pool->params()[i]->name;
+            h ^= fnv1a(nm.data(), nm.size()); h *= 1099511628211ull;
+        }
+    }
+    return h;
+}
+} // namespace blapo_v2_detail
+
+inline void save_blapo_state(const BlapoOptimizer::StateSnapshot& st, const std::string& path,
+                             int version = BlapoOptimizer::kExpectedVersion, const TensorPool* pool = nullptr) {
+    uint64_t sig_hash = blapo_v2_detail::state_signature_hash(st, version, pool ? pool : g_blapo_state_pool);
+    std::ostringstream buf(std::ios::binary);
+    auto wr_i32 = [&](int32_t v) { buf.write(reinterpret_cast<const char*>(&v), 4); };
+    auto wr_u64 = [&](uint64_t v) { buf.write(reinterpret_cast<const char*>(&v), 8); };
     auto wr_f32v = [&](const std::vector<float>& v) {
-        uint64_t n = v.size(); f.write(reinterpret_cast<const char*>(&n), 8);
-        if (n) f.write(reinterpret_cast<const char*>(v.data()), (std::streamsize)(n * 4));
+        wr_u64(v.size());
+        if (!v.empty()) buf.write(reinterpret_cast<const char*>(v.data()), (std::streamsize)(v.size() * 4));
     };
     wr_i32(st.applied_steps);
     wr_f32v(st.v_opt); wr_f32v(st.T); wr_f32v(st.d_opt); wr_f32v(st.d_raw);
     wr_f32v(st.S_group); wr_f32v(st.rcount); wr_f32v(st.rgroup);
-    uint64_t n = st.v_raw_bf16.size(); f.write(reinterpret_cast<const char*>(&n), 8);
-    if (n) f.write(reinterpret_cast<const char*>(st.v_raw_bf16.data()), (std::streamsize)(n * 2));
+    wr_u64(st.v_raw_bf16.size());
+    if (!st.v_raw_bf16.empty()) buf.write(reinterpret_cast<const char*>(st.v_raw_bf16.data()), (std::streamsize)(st.v_raw_bf16.size() * 2));
+    wr_f32v(st.S_partial); wr_f32v(st.coef); // E5-2: extended BLAPO INE state
+    std::string body = buf.str();
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    if (!f) throw std::runtime_error("Cannot write BLAPO state: " + path);
+    char magic[8] = {'B','L','A','P','O','V','2','\0'};
+    f.write(magic, 8);
+    int32_t fver = version; uint64_t crc = blapo_v2_detail::fnv1a(body.data(), body.size());
+    f.write(reinterpret_cast<const char*>(&fver), 4);
+    f.write(reinterpret_cast<const char*>(&sig_hash), 8);
+    f.write(body.data(), (std::streamsize)body.size());
+    f.write(reinterpret_cast<const char*>(&crc), 8);
     f.flush();
+    if (!f) throw std::runtime_error("Failed writing BLAPO state: " + path);
+}
+inline void save_blapo_state(const BlapoOptimizer::StateSnapshot& st, const std::string& path, const TensorPool& pool) {
+    save_blapo_state(st, path, BlapoOptimizer::kExpectedVersion, &pool);
 }
 
-inline void load_blapo_state_into(BlapoOptimizer& opt, const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
+inline void load_blapo_state_into(BlapoOptimizer& opt, const std::string& path, const TensorPool* pool = nullptr) {
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
     if (!f) throw std::runtime_error("Cannot read BLAPO state: " + path);
+    std::streamoff fsize = f.tellg();
+    if (fsize < 24) throw std::runtime_error("BLAPO state too short: " + path);
+    f.seekg(0, std::ios::beg);
+    char magic[8]; f.read(magic, 8);
+    bool is_v2 = (std::memcmp(magic, "BLAPOV2\0", 8) == 0);
     auto cur = opt.export_state();
-    int32_t a_steps = 0;
-    f.read(reinterpret_cast<char*>(&a_steps), 4);
+    int32_t ver = opt.version();
+    if (is_v2) {
+        int32_t file_ver = 0; uint64_t sig_hash = 0;
+        f.read(reinterpret_cast<char*>(&file_ver), 4);
+        f.read(reinterpret_cast<char*>(&sig_hash), 8);
+        if (file_ver != ver) throw std::runtime_error("BLAPO state DLL version mismatch: file=" + std::to_string(file_ver) + " current=" + std::to_string(ver));
+        uint64_t expected_sig = blapo_v2_detail::state_signature_hash(cur, ver, pool ? pool : g_blapo_state_pool);
+        if (sig_hash != expected_sig) throw std::runtime_error("BLAPO state signature mismatch (model/param order/groups differ)");
+        std::streamoff body_bytes = fsize - 8 - 4 - 8 - 8;
+        if (body_bytes < 4) throw std::runtime_error("BLAPO state body truncated");
+        std::vector<char> body((size_t)body_bytes);
+        f.read(body.data(), body_bytes);
+        uint64_t crc_file = 0; f.read(reinterpret_cast<char*>(&crc_file), 8);
+        uint64_t crc_calc = blapo_v2_detail::fnv1a(body.data(), body.size());
+        if (crc_file != crc_calc) throw std::runtime_error("BLAPO state checksum mismatch");
+        std::istringstream bs(std::string(body.data(), body.size()), std::ios::binary);
+        auto rd_exact = [&](void* dst, size_t n) {
+            if (!bs.read(reinterpret_cast<char*>(dst), (std::streamsize)n)) throw std::runtime_error("BLAPO state truncated body");
+        };
+        rd_exact(&cur.applied_steps, 4);
+        auto rd_f32v_exact = [&](std::vector<float>& v) {
+            uint64_t n = 0; rd_exact(&n, 8);
+            if (n != v.size()) throw std::runtime_error("BLAPO state array length mismatch: expected " + std::to_string(v.size()) + " got " + std::to_string(n));
+            if (n) rd_exact(v.data(), (size_t)n * 4);
+        };
+        rd_f32v_exact(cur.v_opt); rd_f32v_exact(cur.T); rd_f32v_exact(cur.d_opt); rd_f32v_exact(cur.d_raw);
+        rd_f32v_exact(cur.S_group); rd_f32v_exact(cur.rcount); rd_f32v_exact(cur.rgroup);
+        uint64_t nb = 0; rd_exact(&nb, 8);
+        if (nb != cur.v_raw_bf16.size()) throw std::runtime_error("BLAPO state bf16 array length mismatch");
+        if (nb) rd_exact(cur.v_raw_bf16.data(), (size_t)nb * 2);
+        if (bs.peek() != std::char_traits<char>::eof()) {
+            rd_f32v_exact(cur.S_partial); rd_f32v_exact(cur.coef);
+        } else {
+            printf("[blapo-v2] legacy v2 file without E5-2 extended INE state (S_partial/coef zeroed)\n");
+        }
+        opt.import_state(cur);
+        printf("[blapo-v2] loaded signature=%016llx steps=%d version=%d\n",
+               (unsigned long long)sig_hash, cur.applied_steps, ver);
+        return;
+    }
+    // Legacy v1: still enforce exact lengths and overflow checks before any GPU copy.
+    f.seekg(0, std::ios::beg);
+    f.read(reinterpret_cast<char*>(&cur.applied_steps), 4);
     auto rd_f32v = [&](std::vector<float>& v) {
         uint64_t n = 0; f.read(reinterpret_cast<char*>(&n), 8);
-        v.resize(n);
+        if (n != v.size() || n > (uint64_t)(1 << 30)) throw std::runtime_error("BLAPO v1 array length mismatch");
         if (n) f.read(reinterpret_cast<char*>(v.data()), (std::streamsize)(n * 4));
+        if (!f) throw std::runtime_error("BLAPO v1 truncated array");
     };
     rd_f32v(cur.v_opt); rd_f32v(cur.T); rd_f32v(cur.d_opt); rd_f32v(cur.d_raw);
     rd_f32v(cur.S_group); rd_f32v(cur.rcount); rd_f32v(cur.rgroup);
     uint64_t nb = 0; f.read(reinterpret_cast<char*>(&nb), 8);
-    cur.v_raw_bf16.resize(nb);
+    if (nb != cur.v_raw_bf16.size() || nb > (uint64_t)(1 << 31)) throw std::runtime_error("BLAPO v1 bf16 array length mismatch");
     if (nb) f.read(reinterpret_cast<char*>(cur.v_raw_bf16.data()), (std::streamsize)(nb * 2));
-    cur.applied_steps = a_steps;
+    if (!f) throw std::runtime_error("BLAPO v1 truncated bf16 array");
     opt.import_state(cur);
+    printf("[blapo-v1] loaded with strict length check steps=%d\n", cur.applied_steps);
+}
+inline void load_blapo_state_into(BlapoOptimizer& opt, const std::string& path, const TensorPool& pool) {
+    load_blapo_state_into(opt, path, &pool);
 }
 
 inline std::string jesc(const std::string& s) {
@@ -360,6 +456,29 @@ public:
     std::vector<uint64_t> bucket_draw_counts;
     int fixed_entry_idx = -1; // optional fixed bucket override
 
+    struct LoaderState {
+        std::string rng_state;
+        std::vector<double> deficit;
+        std::vector<uint64_t> bucket_draw_counts;
+        uint64_t total_batches_drawn = 0;
+    };
+    LoaderState export_state() const {
+        LoaderState s;
+        std::ostringstream os(std::ios::binary); os << rng;
+        s.rng_state = os.str();
+        s.deficit = deficit; s.bucket_draw_counts = bucket_draw_counts;
+        s.total_batches_drawn = total_batches_drawn;
+        return s;
+    }
+    void import_state(const LoaderState& s) {
+        if (s.deficit.size() != entries.size() || s.bucket_draw_counts.size() != entries.size())
+            throw std::runtime_error("DataLoader state bucket count mismatch");
+        std::istringstream is(s.rng_state, std::ios::binary); is >> rng;
+        if (!is) throw std::runtime_error("DataLoader RNG state invalid");
+        deficit = s.deficit; bucket_draw_counts = s.bucket_draw_counts;
+        total_batches_drawn = s.total_batches_drawn;
+    }
+
     void load_schedule(const std::string& tsv_path, int L_seq_min, double structured_weight_mult, uint64_t seed) {
         rng.seed(seed);
         std::ifstream f(tsv_path);
@@ -411,28 +530,43 @@ public:
     void* d_ids_cur = nullptr;
     void* d_logits_out = nullptr;
     size_t logits_out_elems = 0;
+    // N8/N9 GPU sampling scratch (only the final token id is copied D2H)
+    void* d_sample_f32 = nullptr;
+    void* d_sample_hist = nullptr;
+    void* d_sample_id = nullptr;
+    size_t sample_hist_cap = 1024;
 
     void init(Backend* b, SXPLModel& m) {
         int S = m.cfg.chunk_size, V = m.cfg.vocab;
         scratch_arena = std::make_unique<Arena>();
-        scratch_arena->init(3ULL << 30, b->type() == DeviceType::CPU, b->hip_device_id());
+        scratch_arena->init(3ULL << 30, b->type() == DeviceType::CPU, b->hip_device_id(), b);
         state_arena = std::make_unique<Arena>();
-        state_arena->init(64ULL << 20, b->type() == DeviceType::CPU, b->hip_device_id());
+        state_arena->init(64ULL << 20, b->type() == DeviceType::CPU, b->hip_device_id(), b);
         d_ids_cur = b->malloc_raw((size_t)S * 4);
         logits_out_elems = (size_t)S * V;
         d_logits_out = b->malloc_raw(logits_out_elems * 2);
+        if (b->type() == DeviceType::HIP) {
+            d_sample_f32 = b->malloc_raw((size_t)V * 4);
+            d_sample_hist = b->malloc_raw(sample_hist_cap * 4);
+            d_sample_id = b->malloc_raw(4);
+        }
+        m.init_event_carry(1);
         reset_state(b, m);
     }
 
     void release(Backend* b) {
         if (d_ids_cur) { b->free_raw(d_ids_cur); d_ids_cur = nullptr; }
         if (d_logits_out) { b->free_raw(d_logits_out); d_logits_out = nullptr; }
+        if (d_sample_f32) { b->free_raw(d_sample_f32); d_sample_f32 = nullptr; }
+        if (d_sample_hist) { b->free_raw(d_sample_hist); d_sample_hist = nullptr; }
+        if (d_sample_id) { b->free_raw(d_sample_id); d_sample_id = nullptr; }
         state_arena.reset(); scratch_arena.reset();
     }
 
     void reset_state(Backend* b, SXPLModel& m) {
         state_arena->reset();
         m.make_initial_state_tensors(1, *state_arena, H_s, pos_s, z_s, act_s, F_s, m.cur_N);
+        m.reset_event_carry(); // N5: new sequence clears Event Encoder carry
     }
 
     // v0.2 P0-3 inference-side mitigations (env-gated; default off):
@@ -446,6 +580,16 @@ public:
     static int rep_window_env() {
         const char* e = std::getenv("SXPL_REP_WINDOW");
         return e ? std::atoi(e) : 64;
+    }
+    // N9: generated_only (default, preserves legacy behaviour) | full_context (prompt + generated)
+    static bool rep_full_context() {
+        const char* e = std::getenv("SXPL_REP_SCOPE");
+        return e && std::string(e) == "full_context";
+    }
+    static bool gpu_sample_enabled(Backend* b) {
+        if (b->type() != DeviceType::HIP) return false;
+        const char* e = std::getenv("SXPL_GPU_SAMPLE");
+        return !(e && std::atoi(e) == 0);
     }
     static void apply_rep_penalty(std::vector<float>& lg, const std::vector<int32_t>& hist, int V, float pen, int win) {
         if (pen <= 0.f) return;
@@ -491,7 +635,9 @@ public:
         top_k = std::min(top_k, V);
         std::vector<int> idx(V);
         std::iota(idx.begin(), idx.end(), 0);
-        std::partial_sort(idx.begin(), idx.begin() + top_k, idx.end(), [&](int a, int b_) { return lg[a] > lg[b_]; });
+        // N8: deterministic lowest-index tie-break, matching the GPU Top-K kernel.
+        std::partial_sort(idx.begin(), idx.begin() + top_k, idx.end(),
+                          [&](int a, int b_) { return (lg[a] > lg[b_]) || (lg[a] == lg[b_] && a < b_); });
         std::vector<double> probs(top_k);
         double mx = lg[idx[0]] / temperature, sum = 0.0;
         for (int i = 0; i < top_k; ++i) {
@@ -504,15 +650,48 @@ public:
         return idx[top_k - 1];
     }
 
-    std::vector<float> partial_chunk_logits(Backend* b, SXPLModel& m, const std::vector<int32_t>& cur_buf, int cur_fill) {
+    // N7: only compute the first `cur_fill` causal positions and the final position's [V] logits.
+    // For cur_fill == S this is equivalent to the legacy full-chunk call with last-row slicing.
+    void* infer_last_logits_device(Backend* b, SXPLModel& m, const std::vector<int32_t>& cur_buf, int cur_fill) {
         int S = m.cfg.chunk_size, V = m.cfg.vocab;
+        int sc = std::max(0, std::min(S - 1, cur_fill - 1));
         b->copy_h2d(d_ids_cur, cur_buf.data(), (size_t)S * 4);
         Tensor ids_t(d_ids_cur, DType::I32, {1, S}, false);
-        Tensor lg_t(d_logits_out, DType::BF16, {1, S, V}, false);
-        m.infer_chunk(ids_t, H_s, pos_s, z_s, act_s, F_s, lg_t, *scratch_arena, false);
-        auto all = bf16_ptr_to_host_float(b, d_logits_out, logits_out_elems);
+        Tensor lg_t(d_logits_out, DType::BF16, {1, 1, V}, false);
+        m.infer_chunk(ids_t, H_s, pos_s, z_s, act_s, F_s, lg_t, *scratch_arena, false,
+                      Tensor(), nullptr, nullptr, sc + 1);
+        return d_logits_out;
+    }
+
+    // N8/N9: GPU-side validity + repetition penalty + Top-K + temperature + softmax + sample.
+    int gpu_sample_topk(Backend* b, SXPLModel& m, const std::vector<int32_t>& cur_buf, int cur_fill,
+                        const std::vector<int32_t>& hist, float rep_pen, int rep_win,
+                        double temperature, int top_k, std::mt19937_64& rng) {
+        void* d_lg = infer_last_logits_device(b, m, cur_buf, cur_fill);
+        int V = m.cfg.vocab;
+        int hlen = (int)hist.size();
+        if (hlen > (int)sample_hist_cap) hlen = (int)sample_hist_cap;
+        if (hlen > 0) b->copy_h2d(d_sample_hist, hist.data(), (size_t)hlen * 4);
+        float u01 = (float)std::uniform_real_distribution<double>(0.0, 1.0)(rng);
+        float temp = (float)std::max<double>(1e-6, temperature);
+        sxpl_launch_topk_sample((const uint16_t*)d_lg, (float*)d_sample_f32, (const int32_t*)d_sample_hist,
+                                hlen, rep_pen, rep_win, temp, top_k, u01, (int32_t*)d_sample_id,
+                                V, hipStreamDefault);
+        int32_t out_id = 0;
+        b->copy_d2h(&out_id, d_sample_id, 4);
+        return (int)out_id;
+    }
+
+    std::vector<float> partial_chunk_logits(Backend* b, SXPLModel& m, const std::vector<int32_t>& cur_buf, int cur_fill) {
+        int S = m.cfg.chunk_size, V = m.cfg.vocab;
         int sc = std::max(0, std::min(S - 1, cur_fill - 1));
-        return std::vector<float>(all.begin() + (size_t)sc * V, all.begin() + (size_t)(sc + 1) * V);
+        void* d_lg = infer_last_logits_device(b, m, cur_buf, cur_fill);
+        size_t elems = (size_t)V;
+        std::vector<uint16_t> raw(elems);
+        b->copy_d2h(raw.data(), d_lg, elems * 2);
+        std::vector<float> out(elems);
+        for (size_t i = 0; i < elems; ++i) out[i] = bf16_to_float_u16(raw[i]);
+        return out;
     }
 
     void commit_chunk(Backend* b, SXPLModel& m, const std::vector<int32_t>& chunk_buf) {
@@ -521,6 +700,95 @@ public:
         Tensor ids_t(d_ids_cur, DType::I32, {1, S}, false);
         Tensor lg_t(d_logits_out, DType::BF16, {1, S, V}, false);
         m.infer_chunk(ids_t, H_s, pos_s, z_s, act_s, F_s, lg_t, *scratch_arena, true);
+        m.commit_event_carry(); // N5: carry across committed chunks
+    }
+
+    // Diagnostic-only: logits at the final prompt token (does not change generation).
+    struct DiagStep {
+        int step = 0, next_id = 0, cur_fill = 0;
+        float entropy = 0.f, top1_p = 0.f, p_target = 0.f;
+        float h_norm = 0.f, h_delta = 0.f;
+    };
+    // Diagnostic-only: exact same generation loop as generate(), but records per-step distribution/state.
+    std::vector<DiagStep> generate_trace(Backend* b, SXPLModel& m, const std::vector<int32_t>& prompt_ids,
+                                         int max_new, int stop_token_id = -1, int target_id = -1) {
+        int S = m.cfg.chunk_size;
+        std::vector<DiagStep> tr;
+        reset_state(b, m);
+        std::vector<int32_t> cur_buf(S, 1);
+        int cur_fill = 0;
+        size_t plen = prompt_ids.size();
+        size_t n_commit = (plen >= 1) ? (((plen - 1) / (size_t)S) * (size_t)S) : 0;
+        for (size_t off = 0; off < n_commit; off += S) {
+            std::vector<int32_t> cb(prompt_ids.begin() + off, prompt_ids.begin() + off + S);
+            commit_chunk(b, m, cb);
+        }
+        for (size_t i = n_commit; i < plen; ++i) cur_buf[cur_fill++] = prompt_ids[i];
+        if (cur_fill == 0) cur_fill = 1;
+        std::vector<float> prev_h;
+        for (int step = 0; step < max_new; ++step) {
+            auto lg = partial_chunk_logits(b, m, cur_buf, cur_fill);
+            DiagStep d;
+            d.step = step; d.cur_fill = cur_fill;
+            double mx = -1e30;
+            for (float v : lg) if ((double)v > mx) mx = v;
+            double sum = 0.0;
+            std::vector<double> pr(lg.size());
+            for (size_t i = 0; i < lg.size(); ++i) { pr[i] = std::exp((double)lg[i] - mx); sum += pr[i]; }
+            double ent = 0.0;
+            for (double p : pr) { double q = p / sum; ent -= q * std::log(q); }
+            d.entropy = (float)ent;
+            d.top1_p = 0.f;
+            for (float v : lg) if ((double)v > d.top1_p) d.top1_p = (float)v;
+            d.top1_p = (float)(std::exp((double)d.top1_p - mx) / sum);
+            d.p_target = target_id >= 0 && target_id < (int)pr.size() ? (float)(pr[target_id] / sum) : 0.f;
+            std::vector<uint16_t> hs(H_s.numel());
+            b->copy_d2h(hs.data(), H_s.ptr, hs.size() * 2);
+            std::vector<float> hf(hs.size());
+            double sq = 0.0;
+            for (size_t i = 0; i < hs.size(); ++i) {
+                uint32_t u = ((uint32_t)hs[i]) << 16; float f; std::memcpy(&f, &u, 4);
+                hf[i] = f; sq += (double)f * f;
+            }
+            d.h_norm = (float)std::sqrt(sq);
+            d.h_delta = 0.f;
+            if (!prev_h.empty()) {
+                double dd = 0.0;
+                for (size_t i = 0; i < hf.size(); ++i) { double z = hf[i] - prev_h[i]; dd += z * z; }
+                d.h_delta = (float)std::sqrt(dd);
+            }
+            prev_h = hf;
+            d.next_id = argmax_logits(lg.data(), (int)lg.size());
+            tr.push_back(d);
+            if (cur_fill >= S) {
+                commit_chunk(b, m, cur_buf);
+                std::fill(cur_buf.begin(), cur_buf.end(), 1);
+                cur_buf[0] = d.next_id;
+                cur_fill = 1;
+            } else {
+                cur_buf[cur_fill] = d.next_id;
+                cur_fill += 1;
+            }
+            if (stop_token_id >= 0 && d.next_id == stop_token_id) break;
+        }
+        b->synchronize();
+        return tr;
+    }
+
+    std::vector<float> prompt_logits(Backend* b, SXPLModel& m, const std::vector<int32_t>& prompt_ids) {
+        int S = m.cfg.chunk_size;
+        reset_state(b, m);
+        std::vector<int32_t> cur_buf(S, 1);
+        size_t plen = prompt_ids.size();
+        size_t n_commit = (plen >= 1) ? (((plen - 1) / (size_t)S) * (size_t)S) : 0;
+        for (size_t off = 0; off < n_commit; off += S) {
+            std::vector<int32_t> cb(prompt_ids.begin() + off, prompt_ids.begin() + off + S);
+            commit_chunk(b, m, cb);
+        }
+        int fill = 0;
+        for (size_t i = n_commit; i < plen; ++i) cur_buf[fill++] = prompt_ids[i];
+        if (fill == 0) { cur_buf[0] = 2; fill = 1; }
+        return partial_chunk_logits(b, m, cur_buf, fill);
     }
 
     std::vector<int32_t> generate(Backend* b, SXPLModel& m, const std::vector<int32_t>& prompt_ids,
@@ -554,11 +822,37 @@ public:
         out_ids.reserve((size_t)max_new);
         float rep_pen = rep_penalty_env();
         int rep_win = rep_window_env();
+        bool full_ctx = rep_full_context();
+        bool use_gpu = gpu_sample_enabled(b) && (d_sample_f32 != nullptr);
         auto td0 = std::chrono::steady_clock::now();
         for (int step = 0; step < max_new; ++step) {
-            auto lg = partial_chunk_logits(b, m, cur_buf, cur_fill);
-            if (rep_pen > 0.f) apply_rep_penalty(lg, out_ids, (int)lg.size(), rep_pen, rep_win);
-            int next_id = sample_topk(lg.data(), (int)lg.size(), temperature, top_k, rng);
+            int next_id;
+            if (use_gpu) {
+                std::vector<int32_t> hist;
+                if (rep_pen > 0.f) {
+                    if (full_ctx) {
+                        hist.reserve(prompt_ids.size() + out_ids.size());
+                        hist.insert(hist.end(), prompt_ids.begin(), prompt_ids.end());
+                        hist.insert(hist.end(), out_ids.begin(), out_ids.end());
+                    } else {
+                        hist = out_ids;
+                    }
+                }
+                next_id = gpu_sample_topk(b, m, cur_buf, cur_fill, hist, rep_pen, rep_win,
+                                          temperature, top_k, rng);
+            } else {
+                auto lg = partial_chunk_logits(b, m, cur_buf, cur_fill);
+                if (rep_pen > 0.f) {
+                    std::vector<int32_t> hist;
+                    if (full_ctx) {
+                        hist.reserve(prompt_ids.size() + out_ids.size());
+                        hist.insert(hist.end(), prompt_ids.begin(), prompt_ids.end());
+                    }
+                    hist.insert(hist.end(), out_ids.begin(), out_ids.end());
+                    apply_rep_penalty(lg, hist, (int)lg.size(), rep_pen, rep_win);
+                }
+                next_id = sample_topk(lg.data(), (int)lg.size(), temperature, top_k, rng);
+            }
             out_ids.push_back(next_id);
             bool stop = (stop_token_id >= 0 && next_id == stop_token_id);
             if (cur_fill >= S) {

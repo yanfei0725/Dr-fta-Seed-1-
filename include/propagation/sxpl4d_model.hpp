@@ -20,6 +20,8 @@ struct LossWeights {
     float cons = 0.0f;
     float recover = 0.0f;
     float stable = 0.1f;
+    float route = 0.02f; // E1 DAR differentiable active-routing credit assignment (SXPL_DAR=0 disables)
+    float cfd = 0.0f;    // E4 counterfactual dependency margin loss (enabled only on CFD batch)
 };
 
 // Stage schedules from doc (LM, AST, cons, recover, stable)
@@ -38,10 +40,13 @@ struct StepInputs {
     Tensor targets_ast_i32;           // [n_chunks, B, S] 7-class relation labels (-1 background)
     bool has_cons_pairs = false;      // if true: batch rows b and b + B/2 are paraphrase pairs (b < B/2 or b < cons_pairs)
     int cons_pairs = 0;               // number of paraphrase pairs (0 = legacy: B/2 pairs, i.e. whole batch is cons)
+    int cfd_pairs = 0;                // E4: rows [0,cfd_pairs) paired with [B/2, B/2+cfd_pairs) counterfactual facts
+    int cfd_chunk = -1;               // chunk index containing the CFD answer position
+    int cfd_slot = -1;                // token slot within that chunk
 };
 
 struct StepOutput {
-    double loss_lm = 0, loss_ast = 0, loss_cons = 0, loss_recover = 0, loss_stable = 0, loss_total = 0;
+    double loss_lm = 0, loss_ast = 0, loss_cons = 0, loss_recover = 0, loss_stable = 0, loss_route = 0, loss_cfd = 0, loss_total = 0;
     int64_t count_lm = 0, count_ast = 0, count_rec = 0;
     double top1_acc = 0;              // filled when read_losses=true
     // Gate A / health stats (filled when compute_gate_metrics=true, or basic subset on read_losses)
@@ -78,9 +83,23 @@ public:
     bool last_oasp_enabled = true;
     bool oasp_enabled_cfg = true;          // ablation switch (default true = OASP shared anchor group context)
     bool age_enabled_cfg = true;           // ablation switch (default true = learned Top-A dynamic active set; false = fixed 0..A-1)
+    bool dar_enabled_cfg = true;           // E1 DAR: sparse hard Top-A forward + differentiable routing credit loss (SXPL_DAR=0 disables)
+    bool dast_enabled_cfg = true;          // E2 D-AST: sparse hard top-k forward + differentiable candidate-edge credit (SXPL_DAST=0 disables)
     bool last_oasp_shared_work_reduced = true;
     int64_t last_oasp_rows_shared = 0, last_oasp_rows_baseline = 0;
     std::vector<std::array<int64_t, 4>> last_bmm_log;
+
+    // N5 Event Encoder Carry State (optional, env SXPL_EVENT_CARRY=1; default off for ORIG parity)
+    void* ev_m_init = nullptr;     // [B, d_state_scan] FP32
+    void* ev_m_next = nullptr;     // [B, d_state_scan] FP32
+    void* ev_tail_init = nullptr;  // [B, (kw_ev-1)*dil*d_ev] BF16
+    void* ev_tail_next = nullptr;  // same
+    int ev_carry_B = 0, ev_carry_D = 0, ev_carry_T = 0;
+    bool event_carry_enabled() const { return ev_m_init != nullptr && ev_tail_init != nullptr; }
+    void init_event_carry(int B);
+    void reset_event_carry();
+    void commit_event_carry();
+    void release_event_carry();
 
     ~SXPLModel() { release(); }
 
@@ -123,8 +142,12 @@ public:
     void make_initial_state_tensors(int B, Arena& arena, Tensor& H, Tensor& pos, Tensor& z, Tensor& act_idx, Tensor& F, int N = -1) const;
 
     // Persistent runtime step for native inference (no KV cache: fixed-capacity manifold state H, pos, z + fast bank F + local causal window)
+    // N7 incremental decode: active_len>0 computes SLP + tied LM head only for the final token
+    // position of the chunk and returns [B,1,V] logits (event encoder + inner state still see all S).
     void infer_chunk(const Tensor& ids_in_BS, Tensor& H_io, Tensor& pos_io, Tensor& z_io, Tensor& act_idx_io, Tensor& F_io,
-                     Tensor& logits_out, Arena& scratch_arena, bool commit_state = true);
+                     Tensor& logits_out, Arena& scratch_arena, bool commit_state = true,
+                     Tensor nbr_idx_override = Tensor(), Tensor* w_edge_out = nullptr, Tensor* nbr_idx_out = nullptr,
+                     int active_len = 0);
 
     // Write JSON visualization snapshot of manifold geometry, AGE states, AST G/S/X edges and OASP groups
     void save_manifold_snapshot_json(const StepInputs& in, const std::string& json_path);

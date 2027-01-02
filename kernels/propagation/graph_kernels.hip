@@ -792,6 +792,72 @@ __global__ void k_ast_fp_cdw_blocked(const uint16_t* dagg_cat, const uint16_t* h
     }
 }
 
+// v0.6: float4-vectorised LDS staging + float4 d_rel loads + 4-wide bf16 G/H loads.
+// Same contraction as k_ast_fp_cdw_blocked; FP reassociation gives ~0.17% 1-ULP bf16 diffs,
+// ~24% faster on the cdw kernel (1.19 -> 0.90 ms/chunk). Default ON, SXPL_AST_BLOCKED_V3=0 restores base.
+__global__ void k_ast_fp_cdw_blocked_v3(const uint16_t* dagg_cat, const uint16_t* h_all, const int32_t* nbr_idx,
+                                        const uint16_t* w_edge, const uint16_t* w_rel, const uint16_t* d_rel,
+                                        uint16_t* dw_edge, uint16_t* dw_rel,
+                                        int B, int A, int N, int Ds, int K, int k_g, int k_s) {
+    extern __shared__ float sd_raw[];
+    float4* sd4 = (float4*)sd_raw; // [7][Ds/4]
+    int Ds4 = Ds >> 2;
+    uint16_t* sG = (uint16_t*)(sd_raw + 7 * Ds); // [3][Ds] bf16
+    int ba = blockIdx.x;
+    int b = ba / A;
+    for (int r = 0; r < 7; ++r) {
+        const uint16_t* dr = d_rel + (int64_t)r * Ds;
+        for (int d4 = threadIdx.x; d4 < Ds4; d4 += TPB)
+            sd4[r * Ds4 + d4] = make_float4(bf2f(dr[4*d4]), bf2f(dr[4*d4+1]), bf2f(dr[4*d4+2]), bf2f(dr[4*d4+3]));
+    }
+    const uint16_t* Gsrc = dagg_cat + (int64_t)ba * 3 * Ds;
+    for (int i = threadIdx.x; i < 3 * Ds; i += TPB) sG[i] = Gsrc[i];
+    __syncthreads();
+    int lane = threadIdx.x & 31;
+    int grp = threadIdx.x >> 5;
+    int ng = TPB >> 5;
+    for (int k = grp; k < K; k += ng) {
+        int e = ba * K + k;
+        int bucket = (k < k_g) ? 0 : ((k < k_g + k_s) ? 1 : 2);
+        int gj = nbr_idx[e];
+        const uint64_t* Gp = (const uint64_t*)(sG + (int64_t)bucket * Ds);
+        const uint64_t* Hp = (const uint64_t*)(h_all + ((int64_t)b * N + gj) * Ds);
+        float acc[7];
+        #pragma unroll
+        for (int r = 0; r < 7; ++r) acc[r] = 0.f;
+        for (int d4 = lane; d4 < Ds4; d4 += 32) {
+            uint64_t gu = Gp[d4], hu = Hp[d4];
+            float p[4];
+            #pragma unroll
+            for (int j = 0; j < 4; ++j)
+                p[j] = bf2f((uint16_t)(gu >> (16*j))) * bf2f((uint16_t)(hu >> (16*j)));
+            #pragma unroll
+            for (int r = 0; r < 7; ++r) {
+                float4 dd = sd4[r * Ds4 + d4];
+                acc[r] += p[0]*dd.x + p[1]*dd.y + p[2]*dd.z + p[3]*dd.w;
+            }
+        }
+        #pragma unroll
+        for (int r = 0; r < 7; ++r) {
+            float v = acc[r];
+            #pragma unroll
+            for (int off = 16; off > 0; off >>= 1) v += __shfl_down(v, off, 32);
+            acc[r] = v;
+        }
+        if (lane == 0) {
+            float we = bf2f(w_edge[e]);
+            const uint16_t* wr = w_rel + (int64_t)e * 7;
+            float dwe = 0.f;
+            #pragma unroll
+            for (int r = 0; r < 7; ++r) {
+                dw_rel[(int64_t)e * 7 + r] = f2bf(we * acc[r]);
+                dwe += bf2f(wr[r]) * acc[r];
+            }
+            dw_edge[e] = f2bf(dwe);
+        }
+    }
+}
+
 // dd_rel[r,d] += sum_e (w_edge[e]*w_rel[e,r]) * dagg[ba,bucket(e),d] * h[b,g_e,d]
 // One thread per d; each block covers a slice of active rows ba (register accumulation -> one atomicAdd per block).
 __global__ void k_ast_fp_ddrel(const uint16_t* w_rel, const uint16_t* w_edge, const uint16_t* h_all, const int32_t* nbr_idx,
@@ -835,6 +901,131 @@ __global__ void k_ast_fp_ddrel(const uint16_t* w_rel, const uint16_t* w_edge, co
 
 } // namespace
 
+// E2 D-AST: differentiable soft candidate-edge credit assignment over the S/X candidate pools.
+// Forward is a zero-residual dense relaxation of the discrete top-k_s/top-k_x selection:
+//   m_soft_i = 0.5 * (sum_{c in cand_s[gi]} pS_ic * h_{gn} + sum_{c in cand_x[gi]} pX_ic * h_{gn})
+//   pS = softmax(dot(es_i, es_j)/sqrt(32)/tau), pX = softmax(dot(xq_i, xq_j)/sqrt(64)/tau)
+// Backward uses a REINFORCE-with-baseline score-function gradient into es/xq (V(h) detached),
+// so unselected candidate edges receive true task credit without changing the hard sparse forward.
+__device__ __forceinline__ void dast_softmax_64(float* sc, float* p, int W) {
+    int tid = threadIdx.x;
+    float mx = -1e30f;
+    for (int c = tid; c < W; c += 64) mx = fmaxf(mx, sc[c]);
+    for (int j = 32; j > 0; j >>= 1) mx = fmaxf(mx, __shfl_down_sync(0xffffffffull, mx, j));
+    mx = __shfl_sync(0xffffffffull, mx, 0);
+    float sum = 0.f;
+    for (int c = tid; c < W; c += 64) { p[c] = expf(sc[c] - mx); sum += p[c]; }
+    for (int j = 32; j > 0; j >>= 1) sum += __shfl_down_sync(0xffffffffull, sum, j);
+    sum = __shfl_sync(0xffffffffull, sum, 0);
+    for (int c = tid; c < W; c += 64) p[c] /= sum;
+}
+
+__global__ void k_ast_dast_soft_agg_fwd(const uint16_t* es, const uint16_t* xq, const uint16_t* h_all,
+                                        const int32_t* act_idx, const int32_t* cand_s, const int32_t* cand_x,
+                                        int B, int A, int N, int cs_w, int cx_w, float tau, uint16_t* m_out) {
+    __shared__ float sc[64], p[64], m[768];
+    __shared__ int gn[64];
+    int idx = blockIdx.x;
+    if (idx >= B * A) return;
+    int tid = threadIdx.x;
+    int b = idx / A, gi = act_idx[idx];
+    int d = 0, W = 0;
+    const uint16_t* qa = nullptr;
+    float inv_sqrt = 0.f;
+    const int32_t* cand = nullptr;
+    const uint16_t* hb = h_all + (int64_t)b * N * 768;
+    uint16_t* mo = m_out + (int64_t)idx * 768;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass == 0) {
+            d = 32; W = cs_w; qa = es + ((int64_t)b * N + gi) * 32;
+            inv_sqrt = 1.0f / sqrtf(32.0f); cand = cand_s + gi * cs_w;
+        } else {
+            d = 64; W = cx_w; qa = xq + ((int64_t)b * N + gi) * 64;
+            inv_sqrt = 1.0f / sqrtf(64.0f); cand = cand_x + gi * cx_w;
+        }
+        for (int c = tid; c < W; c += 64) {
+            int gj = cand[c];
+            gn[c] = gj;
+            if (gj == gi) { sc[c] = -1e9f; continue; }
+            const uint16_t* qj = qa + ((int64_t)(gj - gi)) * d;
+            float s = 0.f;
+            for (int k = 0; k < d; ++k) s += bf2f(qa[k]) * bf2f(qj[k]);
+            sc[c] = s * inv_sqrt / tau;
+        }
+        __syncthreads();
+        dast_softmax_64(sc, p, W);
+        __syncthreads();
+        for (int dd = tid; dd < 768; dd += 64) {
+            float acc = 0.f;
+            for (int c = 0; c < W; ++c) acc += p[c] * bf2f(hb[(int64_t)gn[c] * 768 + dd]);
+            if (pass == 0) m[dd] = 0.5f * acc;
+            else m[dd] += 0.5f * acc;
+        }
+        __syncthreads();
+    }
+    for (int dd = tid; dd < 768; dd += 64) mo[dd] = f2bf(m[dd]);
+}
+
+__global__ void k_ast_dast_soft_agg_bwd(const uint16_t* grad_m, const uint16_t* es, const uint16_t* xq,
+                                        const uint16_t* h_all, const int32_t* act_idx, const int32_t* cand_s, const int32_t* cand_x,
+                                        int B, int A, int N, int cs_w, int cx_w, float tau,
+                                        float* des32, float* dxq32) {
+    __shared__ float sc[64], p[64], dp[64], dm[768];
+    __shared__ int gn[64];
+    int idx = blockIdx.x;
+    if (idx >= B * A) return;
+    int tid = threadIdx.x;
+    int b = idx / A, gi = act_idx[idx];
+    const uint16_t* hb = h_all + (int64_t)b * N * 768;
+    const uint16_t* gmb = grad_m + (int64_t)idx * 768;
+    for (int dd = tid; dd < 768; dd += 64) dm[dd] = bf2f(gmb[dd]);
+    __syncthreads();
+    for (int pass = 0; pass < 2; ++pass) {
+        int d, W;
+        const uint16_t* qa;
+        float inv_sqrt;
+        const int32_t* cand;
+        float* dq32;
+        if (pass == 0) {
+            d = 32; W = cs_w; qa = es + ((int64_t)b * N + gi) * 32;
+            inv_sqrt = 1.0f / sqrtf(32.0f); cand = cand_s + gi * cs_w; dq32 = des32 + (int64_t)b * N * 32;
+        } else {
+            d = 64; W = cx_w; qa = xq + ((int64_t)b * N + gi) * 64;
+            inv_sqrt = 1.0f / sqrtf(64.0f); cand = cand_x + gi * cx_w; dq32 = dxq32 + (int64_t)b * N * 64;
+        }
+        for (int c = tid; c < W; c += 64) {
+            int gj = cand[c];
+            gn[c] = gj;
+            if (gj == gi) { sc[c] = -1e9f; dp[c] = 0.f; continue; }
+            const uint16_t* qj = qa + ((int64_t)(gj - gi)) * d;
+            float s = 0.f;
+            for (int k = 0; k < d; ++k) s += bf2f(qa[k]) * bf2f(qj[k]);
+            sc[c] = s * inv_sqrt / tau;
+            const uint16_t* hj = hb + (int64_t)gj * 768;
+            float v = 0.f;
+            for (int dd = 0; dd < 768; ++dd) v += dm[dd] * bf2f(hj[dd]);
+            dp[c] = 0.5f * v;
+        }
+        __syncthreads();
+        dast_softmax_64(sc, p, W);
+        __syncthreads();
+        float base = 0.f;
+        for (int c = 0; c < W; ++c) base += p[c] * dp[c];
+        for (int c = tid; c < W; c += 64) {
+            float ds = p[c] * (dp[c] - base) * inv_sqrt / tau;
+            if (ds == 0.f) continue;
+            const uint16_t* qj = qa + ((int64_t)(gn[c] - gi)) * d;
+            float* dgi = dq32 + (int64_t)gi * d;
+            float* dgj = dq32 + (int64_t)gn[c] * d;
+            for (int k = 0; k < d; ++k) {
+                atomicAdd(dgi + k, ds * bf2f(qj[k]));
+                atomicAdd(dgj + k, ds * bf2f(qa[k]));
+            }
+        }
+        __syncthreads();
+    }
+}
+
 extern "C" {
 void sxpl_launch_ast_fp_cdw(const uint16_t* dagg_cat, const uint16_t* h_all, const int32_t* nbr_idx,
                             const uint16_t* w_edge, const uint16_t* w_rel, const uint16_t* d_rel,
@@ -845,7 +1036,15 @@ void sxpl_launch_ast_fp_cdw(const uint16_t* dagg_cat, const uint16_t* h_all, con
     if (blocked) {
         int nblk = B * A;
         size_t smem = (size_t)7 * Ds * sizeof(float) + (size_t)3 * Ds * sizeof(uint16_t);
-        k_ast_fp_cdw_blocked<<<nblk, TPB, smem, st>>>(dagg_cat, h_all, nbr_idx, w_edge, w_rel, d_rel, dw_edge, dw_rel, B, A, N, Ds, K, k_g, k_s);
+        static const bool v3_on = []() {
+            const char* e = std::getenv("SXPL_AST_BLOCKED_V3");
+            return !(e && std::atoi(e) == 0);
+        }(); // default ON
+        if (v3_on) {
+            k_ast_fp_cdw_blocked_v3<<<nblk, TPB, smem, st>>>(dagg_cat, h_all, nbr_idx, w_edge, w_rel, d_rel, dw_edge, dw_rel, B, A, N, Ds, K, k_g, k_s);
+        } else {
+            k_ast_fp_cdw_blocked<<<nblk, TPB, smem, st>>>(dagg_cat, h_all, nbr_idx, w_edge, w_rel, d_rel, dw_edge, dw_rel, B, A, N, Ds, K, k_g, k_s);
+        }
         return;
     }
     int E = B * A * K;
@@ -1057,5 +1256,19 @@ void sxpl_launch_ast_dh_exact(const uint16_t* M_edge, const uint16_t* dagg_cat, 
                               float* dh_all_f32, int B, int N, int A, int Ds, int K, hipStream_t st) {
     SXPL_LAUNCH_TICK();
     k_ast_dh_exact<<<B * N, TPB, 0, st>>>(M_edge, dagg_cat, w_edge, rev_off, rev_edges, k_g, k_s, dh_all_f32, B, N, A, Ds, K);
+}
+void sxpl_launch_ast_dast_soft_agg(const uint16_t* es, const uint16_t* xq, const uint16_t* h_all,
+                                   const int32_t* act_idx, const int32_t* cand_s, const int32_t* cand_x,
+                                   int B, int A, int N, int cs_w, int cx_w, float tau, uint16_t* m_out, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    k_ast_dast_soft_agg_fwd<<<B * A, 64, 0, st>>>(es, xq, h_all, act_idx, cand_s, cand_x, B, A, N, cs_w, cx_w, tau, m_out);
+}
+void sxpl_launch_ast_dast_soft_agg_bwd(const uint16_t* grad_m, const uint16_t* es, const uint16_t* xq,
+                                       const uint16_t* h_all, const int32_t* act_idx, const int32_t* cand_s, const int32_t* cand_x,
+                                       int B, int A, int N, int cs_w, int cx_w, float tau,
+                                       float* des32, float* dxq32, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    k_ast_dast_soft_agg_bwd<<<B * A, 64, 0, st>>>(grad_m, es, xq, h_all, act_idx, cand_s, cand_x,
+                                                  B, A, N, cs_w, cx_w, tau, des32, dxq32);
 }
 } // extern "C"

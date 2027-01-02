@@ -459,6 +459,13 @@ void HipBackend::rational_bwd(Tensor dout, Tensor u, Tensor a, Tensor b, Tensor 
     sxpl_launch_rational_bwd(P16C(dout), P16C(u), PFC(a), PFC(b), PFC(g), PFC(sh),
                              P16(du), PF(da), PF(db), PF(dg), PF(dsh), M, C, (int)G, den_floor, st_);
 }
+void HipBackend::dar_route_loss(Tensor p, Tensor util, float lam_util, float lam_cov, float lam_budget,
+                                float target_p2, Tensor loss_f32_out, Tensor dp_out) {
+    int B = (int)p.shape[0], N = (int)p.shape[1];
+    fill(loss_f32_out, 0.0f);
+    sxpl_launch_dar_route_loss(P16C(p), P16C(util), B, N, lam_util, lam_cov, lam_budget, target_p2,
+                               PF(loss_f32_out), P16(dp_out), st_);
+}
 void HipBackend::rational_den_stats(Tensor u, Tensor a, Tensor b, float den_floor, float& min_den, float& mean_den) {
     int64_t C = u.shape.back(), M = u.numel() / C, G = a.shape[0];
     float* bufs = get_scratch_f32("rat_den_stats", 2);
@@ -583,6 +590,35 @@ void HipBackend::anchor_soft_assign_bwd(Tensor ds, Tensor s_fold, Tensor x_hat, 
     sxpl_launch_anchor_soft_assign_bwd(P16C(ds), P16C(s_fold), P16C(x_hat), PFC(anchors), P16(dx_hat), PF(danchors), M, G, tau, st_);
 }
 
+void HipBackend::pair_cfd_loss(Tensor logits, Tensor targets, int P_half, int S, int slot, float margin, float gscale,
+                               Tensor loss_out, Tensor dlogits) {
+    int B = (int)logits.shape[0] / S, V = (int)logits.shape[1];
+    fill(loss_out, 0.0f);
+    zero(dlogits);
+    sxpl_launch_pair_cfd_loss(P16C(logits), PIC(targets), B, S, V, P_half, slot, margin, gscale,
+                              PF(loss_out), P16(dlogits), st_);
+}
+void HipBackend::stable_overflow(Tensor H, Tensor loss_out, Tensor factor_out, float r_max) {
+    int B = (int)H.shape[0];
+    fill(loss_out, 0.0f);
+    sxpl_launch_stable_overflow_fwd(P16C(H), PF(loss_out), PF(factor_out), B, H.numel() / B, r_max, st_);
+}
+void HipBackend::stable_overflow_bwd(Tensor H, Tensor factor, Tensor dH, float gscale) {
+    int B = (int)H.shape[0];
+    sxpl_launch_stable_overflow_bwd(P16C(H), PFC(factor), P16(dH), B, H.numel() / B, gscale, st_);
+}
+void HipBackend::ast_dast_soft_agg(Tensor es, Tensor xq, Tensor h_all, Tensor act_idx, Tensor cand_s, Tensor cand_x,
+                                   float tau, Tensor m_soft_out) {
+    int B = (int)es.shape[0], N = (int)es.shape[1], A = (int)act_idx.shape[1];
+    sxpl_launch_ast_dast_soft_agg(P16C(es), P16C(xq), P16C(h_all), PIC(act_idx), PIC(cand_s), PIC(cand_x),
+                                  B, A, N, (int)cand_s.shape[1], (int)cand_x.shape[1], tau, P16(m_soft_out), st_);
+}
+void HipBackend::ast_dast_soft_agg_bwd(Tensor grad_m, Tensor es, Tensor xq, Tensor h_all, Tensor act_idx,
+                                       Tensor cand_s, Tensor cand_x, float tau, Tensor des32, Tensor dxq32) {
+    int B = (int)es.shape[0], N = (int)es.shape[1], A = (int)act_idx.shape[1];
+    sxpl_launch_ast_dast_soft_agg_bwd(P16C(grad_m), P16C(es), P16C(xq), P16C(h_all), PIC(act_idx), PIC(cand_s), PIC(cand_x),
+                                      B, A, N, (int)cand_s.shape[1], (int)cand_x.shape[1], tau, PF(des32), PF(dxq32), st_);
+}
 void HipBackend::ast_select_neighbors(Tensor pos, Tensor es, Tensor xq, Tensor act_idx, Tensor cand_s, Tensor cand_x,
                                       int k_g, int k_s, int k_x, Tensor nbr) {
     int B = (int)pos.shape[0], N = (int)pos.shape[1], A = (int)act_idx.shape[1];
