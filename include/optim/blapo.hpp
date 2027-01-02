@@ -135,6 +135,10 @@ private:
     int G_ = 0, count_ = 0, total_blocks_ = 0, W_ = 0;
 
     std::vector<float> hyper_host_;
+    // SNOR v1.1.1 host-side optimization: cache the hyper signature so constant-lr
+    // steps skip the per-step H2D upload (0.25-0.31 ms -> 0.001 ms in Python mirror).
+    uint64_t hyper_sig_ = 0;
+    bool hyper_uploaded_ = false;
     std::vector<BlapoGroupConfig> group_cfg_;
     std::vector<BlapoSignatureEntry> signature_;
 

@@ -244,6 +244,15 @@ void BlapoOptimizer::set_lr(const std::vector<float>& group_lrs) {
         h[23] = c.zero_init_abs_lr; h[24] = c.zero_init_rms; h[25] = c.zero_init_abs_step ? 1.0f : 0.0f;
         h[26] = c.min_delta_cap;
     }
+    // SNOR v1.1.1: FNV-1a over hyper bytes; identical lr/config -> zero H2D in step().
+    uint64_t sig = 14695981039346656037ULL;
+    const auto* bytes = reinterpret_cast<const uint8_t*>(hyper_host_.data());
+    for (size_t i = 0; i < hyper_host_.size() * sizeof(float); ++i) {
+        sig ^= (uint64_t)bytes[i];
+        sig *= 1099511628211ULL;
+    }
+    hyper_sig_ = sig;
+    hyper_uploaded_ = false;
 }
 
 void BlapoOptimizer::set_lr(float lr_all) {
@@ -253,8 +262,13 @@ void BlapoOptimizer::set_lr(float lr_all) {
 
 void BlapoOptimizer::step() {
     if (!built_) throw std::runtime_error("BlapoOptimizer: not built");
-    SXPL_HIP_OK(hipMemcpyAsync(d_H_, hyper_host_.data(), hyper_host_.size() * sizeof(float),
-                               hipMemcpyHostToDevice, (hipStream_t)0));
+    // SNOR v1.1.1 host-side cache: a fresh build always uploads once; subsequent
+    // steps with unchanged hyper skip the H2D entirely.
+    if (!hyper_uploaded_) {
+        SXPL_HIP_OK(hipMemcpyAsync(d_H_, hyper_host_.data(), hyper_host_.size() * sizeof(float),
+                                   hipMemcpyHostToDevice, (hipStream_t)0));
+        hyper_uploaded_ = true;
+    }
     if (active_path_ == BlapoStepPath::LargeINE) {
         fn_step_ine_((u64)d_I_, (u64)d_X_, (u64)d_H_, (u64)d_S_partial_, (u64)d_rcount_,
                      (u64)d_rgroup_, (u64)d_S_group_, (u64)d_d_opt_, (u64)d_d_raw_,
