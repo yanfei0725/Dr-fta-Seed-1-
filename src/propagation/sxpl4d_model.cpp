@@ -1775,6 +1775,10 @@ void SXPLModel::configure_arenas(size_t outer_act_bytes, size_t outer_grad_bytes
     if (!bank_grad_) bank_grad_ = std::make_unique<Arena>();
     bank_act_->init(896ULL << 20, is_cpu, dev, b);
     bank_grad_->init(800ULL << 20, is_cpu, dev, b);
+    if (std::getenv("SXPL_ARENA_DBG"))
+        printf("[arena] oa=%zu og=%zu ia=%zu ig=%zu ba=%zu bg=%zu\n",
+               outer_act_->capacity(), outer_grad_->capacity(), inner_act_->capacity(),
+               inner_grad_->capacity(), bank_act_->capacity(), bank_grad_->capacity());
 }
 
 void SXPLModel::init_weights(uint64_t seed) {
