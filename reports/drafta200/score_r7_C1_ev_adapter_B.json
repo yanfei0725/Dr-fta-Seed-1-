@@ -1,0 +1,956 @@
+{
+  "tag": "r7_C1_ev_adapter_B",
+  "paper": "B",
+  "ckpt": "K:/SXPL4D/runs/r7_C1_ev_adapter/ckpt/final.sxw",
+  "prompt_template": "<u>{question}\\nA. {A}\\nB. {B}\\nC. {C}\\nD. {D}\\n请只输出选项字母A/B/C/D。<a><ans>",
+  "decode": {
+    "temp": 0,
+    "top_k": 1,
+    "max_new": 12,
+    "stop_tok": 14
+  },
+  "total_correct": 51,
+  "total_questions": 100,
+  "accuracy_pct": 51.0,
+  "format_compliance_pct": 0.0,
+  "invalid_outputs": 0,
+  "by_category": {
+    "常识理解": {
+      "correct": 15,
+      "total": 20,
+      "pct": 75.0
+    },
+    "逻辑推理": {
+      "correct": 5,
+      "total": 20,
+      "pct": 25.0
+    },
+    "数学能力": {
+      "correct": 5,
+      "total": 15,
+      "pct": 33.33
+    },
+    "阅读理解": {
+      "correct": 10,
+      "total": 15,
+      "pct": 66.67
+    },
+    "科学知识": {
+      "correct": 6,
+      "total": 10,
+      "pct": 60.0
+    },
+    "语言能力": {
+      "correct": 3,
+      "total": 10,
+      "pct": 30.0
+    },
+    "指令遵循": {
+      "correct": 7,
+      "total": 10,
+      "pct": 70.0
+    }
+  },
+  "records": [
+    {
+      "id": "DRAFTA-B-001",
+      "category": "常识理解",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-002",
+      "category": "常识理解",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-003",
+      "category": "常识理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-004",
+      "category": "常识理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-005",
+      "category": "常识理解",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-006",
+      "category": "常识理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-007",
+      "category": "常识理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-008",
+      "category": "常识理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-009",
+      "category": "常识理解",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-010",
+      "category": "常识理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-011",
+      "category": "常识理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-012",
+      "category": "常识理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-013",
+      "category": "常识理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-014",
+      "category": "常识理解",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-015",
+      "category": "常识理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-016",
+      "category": "常识理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-017",
+      "category": "常识理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-018",
+      "category": "常识理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-019",
+      "category": "常识理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-020",
+      "category": "常识理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-021",
+      "category": "逻辑推理",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-022",
+      "category": "逻辑推理",
+      "gold": "D",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-023",
+      "category": "逻辑推理",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-024",
+      "category": "逻辑推理",
+      "gold": "D",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-025",
+      "category": "逻辑推理",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-026",
+      "category": "逻辑推理",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-027",
+      "category": "逻辑推理",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-028",
+      "category": "逻辑推理",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-029",
+      "category": "逻辑推理",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-030",
+      "category": "逻辑推理",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-031",
+      "category": "逻辑推理",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-032",
+      "category": "逻辑推理",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-033",
+      "category": "逻辑推理",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-034",
+      "category": "逻辑推理",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-035",
+      "category": "逻辑推理",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-036",
+      "category": "逻辑推理",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-037",
+      "category": "逻辑推理",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-038",
+      "category": "逻辑推理",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-039",
+      "category": "逻辑推理",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-040",
+      "category": "逻辑推理",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-041",
+      "category": "数学能力",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-042",
+      "category": "数学能力",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-043",
+      "category": "数学能力",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-044",
+      "category": "数学能力",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-045",
+      "category": "数学能力",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-046",
+      "category": "数学能力",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-047",
+      "category": "数学能力",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-048",
+      "category": "数学能力",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-049",
+      "category": "数学能力",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-050",
+      "category": "数学能力",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-051",
+      "category": "数学能力",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-052",
+      "category": "数学能力",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-053",
+      "category": "数学能力",
+      "gold": "D",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-054",
+      "category": "数学能力",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-055",
+      "category": "数学能力",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-056",
+      "category": "阅读理解",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-057",
+      "category": "阅读理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-058",
+      "category": "阅读理解",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-059",
+      "category": "阅读理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-060",
+      "category": "阅读理解",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-061",
+      "category": "阅读理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-062",
+      "category": "阅读理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-063",
+      "category": "阅读理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-064",
+      "category": "阅读理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-065",
+      "category": "阅读理解",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-066",
+      "category": "阅读理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-067",
+      "category": "阅读理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-068",
+      "category": "阅读理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-069",
+      "category": "阅读理解",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-070",
+      "category": "阅读理解",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-071",
+      "category": "科学知识",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-072",
+      "category": "科学知识",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-073",
+      "category": "科学知识",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-074",
+      "category": "科学知识",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-075",
+      "category": "科学知识",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-076",
+      "category": "科学知识",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-077",
+      "category": "科学知识",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-078",
+      "category": "科学知识",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-079",
+      "category": "科学知识",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-080",
+      "category": "科学知识",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-081",
+      "category": "语言能力",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-082",
+      "category": "语言能力",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-083",
+      "category": "语言能力",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-084",
+      "category": "语言能力",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-085",
+      "category": "语言能力",
+      "gold": "C",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-086",
+      "category": "语言能力",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-087",
+      "category": "语言能力",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-088",
+      "category": "语言能力",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-089",
+      "category": "语言能力",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-090",
+      "category": "语言能力",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-091",
+      "category": "指令遵循",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-092",
+      "category": "指令遵循",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-093",
+      "category": "指令遵循",
+      "gold": "A",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-094",
+      "category": "指令遵循",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-095",
+      "category": "指令遵循",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-096",
+      "category": "指令遵循",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-097",
+      "category": "指令遵循",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-098",
+      "category": "指令遵循",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-099",
+      "category": "指令遵循",
+      "gold": "D",
+      "pred": "B",
+      "correct": false,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    },
+    {
+      "id": "DRAFTA-B-100",
+      "category": "指令遵循",
+      "gold": "B",
+      "pred": "B",
+      "correct": true,
+      "format_ok": false,
+      "pred_raw": "B<end>"
+    }
+  ]
+}
