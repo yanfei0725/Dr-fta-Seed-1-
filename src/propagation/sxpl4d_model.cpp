@@ -203,6 +203,20 @@ static bool dar_enabled() {
     static const bool v = []() { const char* e = std::getenv("SXPL_DAR"); return !(e && std::atoi(e) == 0); }();
     return v;
 }
+// R1-AGE CSMPS A: event-conditioned SoftTopK differentiable sparse routing.
+// SXPL_SOFT_AGE=0 restores E1 DAR / Seed1-ORIG AGE scoring bitwise.
+static bool soft_age_enabled() {
+    static const bool v = []() { const char* e = std::getenv("SXPL_SOFT_AGE"); return !(e && std::atoi(e) == 0); }();
+    return v;
+}
+static float age_ev_scale() {
+    static const float v = []() { const char* e = std::getenv("SXPL_AGE_EV_SCALE"); return e ? (float)std::atof(e) : 0.5f; }();
+    return v;
+}
+static float age_soft_tau() {
+    static const float v = []() { const char* e = std::getenv("SXPL_AGE_TAU"); return e ? (float)std::atof(e) : 1.0f; }();
+    return v;
+}
 // E3 conditional stability: overflow-only state norm penalty instead of unconditional mean(H^2).
 static bool stable_overflow_enabled() {
     static const bool v = []() { const char* e = std::getenv("SXPL_STABLE_MODE"); return !(e && std::atoi(e) == 0); }();
@@ -260,14 +274,28 @@ static InnerOut build_inner_chunk(
     if (m.age_enabled_cfg) {
         Var age1 = ag.silu(ag.linear(ag.reshape(Hv_in, {B * N, Ds}), m.p("w_age1"), m.p("b_age1")));
         Var age_s = ag.linear(age1, m.p("w_age2"), m.p("b_age2")); // [B*N, 1]
+        // R1-AGE (CSMPS A): event-conditioned SoftTopK score. Reuses w_age1/b_age1 (zero new params),
+        // so token-level facts carried by the Event Encoder can change AGE node scores within the same
+        // chunk. Candidate set C = top-(4A) detached scores (at N=512 this is the full N=512 set).
+        // Forward is shared by train / eval / infer, preserving Teacher-Forcing == Autoregressive.
+        float tau = soft_age_enabled() ? age_soft_tau() : 4.0f;
+        if (m.dar_enabled_cfg && soft_age_enabled()) {
+            const int64_t Hh = c.d_age_hid;
+            Var ev_pool = ag.reshape(ag.mean_seq(ev_in), {B, Ds});
+            Var ev1 = ag.silu(ag.linear(ev_pool, m.p("w_age1"), m.p("b_age1"))); // [B, Hh]
+            float ev_sc = age_ev_scale() / std::sqrt((float)Hh);
+            Var ev_node = ag.reshape(ag.scale(
+                ag.bmm_nt(ag.reshape(ev1, {B, 1, Hh}), ag.reshape(age1, {B, N, Hh})), ev_sc),
+                {B * N, 1});
+            age_s = ag.add(age_s, ev_node);
+        }
         m.b->age_select_active(age_s.t.view({B, N}), A, active_idx_out);
         out.age_score = age_s.t.view({B, N});
-        // E1 DAR: forward stays hard Top-A (bitwise unchanged). Add a differentiable dense
-        // routing-credit loss on p=softmax(age_s) using detached task-trained utility estimates
+        // E1 DAR / R1 SoftTopK: hard Top-A execution unchanged; differentiable dense
+        // routing-credit loss on p=softmax(age_s/tau) using detached task-trained utility estimates
         // from w_slp_k (which already receives LM gradients from the hard active path).
         if (m.dar_enabled_cfg && route_loss_slot.ptr && route_root_out) {
             const int D_q = c.d_slp_q;
-            const float tau = 4.0f; // surrogate temperature: prevents one-hot collapse; hard Top-A unchanged
             Var p_age = ag.softmax_rows(ag.scale(ag.reshape(age_s, {B, N}), 1.0f / tau));
             Var q_dar = ag.linear(ag.reshape(ev_in, {B * S, Ds}), m.p("w_slp_k"), m.p("b_slp_k"));
             Var q_det = ag.constant(q_dar.t);
@@ -471,7 +499,8 @@ static InnerOut build_inner_chunk(
     return out;
 }
 
-static Var compute_slp_logits(const SXPLModel& m, ModelAutograd& ag, Var H_prev_outer, Tensor act_idx_prev, Var v_t_c) {
+static Var compute_slp_logits(const SXPLModel& m, ModelAutograd& ag, Var H_prev_outer, Tensor act_idx_prev, Var v_t_c,
+                              Var* r_out = nullptr) {
     const ModelConfig& c = m.cfg;
     int64_t B = H_prev_outer.t.shape[0], S = v_t_c.t.shape[1];
     int A = c.active_nodes, Ds = c.state_width, C_ev = c.d_ev, D_q = c.d_slp_q;
@@ -497,6 +526,7 @@ static Var compute_slp_logits(const SXPLModel& m, ModelAutograd& ag, Var H_prev_
     Var scores_tn = ag.scale(ag.bmm_nt(ag.reshape(q_n, {B, S, D_q}), ag.reshape(k_n, {B, A, D_q})), 1.0f / std::sqrt((float)D_q));
     Var p_tn = ag.softmax_rows(scores_tn); // [B, S, A] (token x node, never token x token)
     Var r_t = ag.bmm_nn(p_tn, ag.reshape(h_prev_act, {B, A, Ds})); // [B, S, Ds]
+    if (r_out) *r_out = r_t;
 
     Var cat = ag.concat({v_t_c, r_t}); // [B, S, C_ev + Ds]
     Var u_slp = ag.linear(cat, m.p("w_slp_in"), m.p("b_slp_in"));
@@ -1090,6 +1120,7 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
         outer_act_->reset(); outer_grad_->reset(); inner_act_->reset(); inner_grad_->reset();
 
         std::vector<std::unique_ptr<ModelAutograd>> inner_tapes;
+        std::vector<std::pair<ModelAutograd*, Var>> route_only_roots; // R1-AGE standalone route-loss roots
         ModelAutograd outer_ag;
         outer_ag.init(b, outer_act_.get(), outer_grad_.get());
         outer_ag.enabled = true;
@@ -1175,6 +1206,8 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
                                               lroute_slot, &route_root);
             if (iout.route_loss.ptr) {
                 route_vals.push_back(iout.route_loss);
+                if (soft_age_enabled() && route_root.idx >= 0)
+                    route_only_roots.push_back({iag, route_root});
             }
             min_den_all = std::min(min_den_all, iout.min_den);
 
@@ -1236,11 +1269,23 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
             }
 
             // SLP logits: reads ONLY previous committed manifold H_{c-1} and its active set + causal v_t
-            Var logits_c = compute_slp_logits(*this, outer_ag, Var(H_cur_t, pH_outer), act_prev_t, ev_vt);
+            const bool r2_cf_on = (lw.cfd > 0.0f || lw.sens > 0.0f) && in.cfd_pairs > 0 && in.cfd_slots.valid();
+            Var r_slp;
+            Var logits_c = compute_slp_logits(*this, outer_ag, Var(H_cur_t, pH_outer), act_prev_t, ev_vt,
+                                              r2_cf_on ? &r_slp : nullptr);
             Tensor logits_2d = logits_c.t.view({B * S, V});
 
-            // E4 CFD: counterfactual dependency margin loss on paired answer positions.
-            if (lw.cfd > 0.0f && in.cfd_pairs > 0 && c_glob == in.cfd_chunk && in.cfd_slot >= 0 && in.cfd_slot < S) {
+            if (r2_cf_on && c_glob == in.cfd_chunk) {
+                // R2-CSMPS C: strict per-pair answer slots + L_cf + L_sens on SLP readout only.
+                Tensor lcfd = outer_act_->alloc_shape({1}, DType::F32);
+                Tensor tgt_c = slice_chunk_flat(in.targets_lm_i32, c_glob, B, S);
+                Var cr = outer_ag.pair_cf_sens_loss(Var(logits_2d, logits_c.idx),
+                                                    r_slp, tgt_c, in.cfd_slots, in.cfd_pairs, S, V, Ds,
+                                                    2.0f, 1.0f, lw.cfd, lw.sens, lcfd);
+                loss_roots.push_back(cr);
+                cfd_vals.push_back(lcfd);
+            } else if (lw.cfd > 0.0f && in.cfd_pairs > 0 && c_glob == in.cfd_chunk && in.cfd_slot >= 0 && in.cfd_slot < S) {
+                // E4 CFD legacy path (single shared slot) preserved bitwise.
                 Tensor lcfd = outer_act_->alloc_shape({1}, DType::F32);
                 Tensor tgt_c = slice_chunk_flat(in.targets_lm_i32, c_glob, B, S);
                 float gscale = lw.cfd / (float)(2 * in.cfd_pairs);
@@ -1321,6 +1366,17 @@ StepOutput SXPLModel::train_step(const StepInputs& in, const LossWeights& lw, in
         if (!loss_roots.empty()) {
             std::vector<Tensor> seeds(loss_roots.size(), one_seed);
             outer_ag.backward_from_many(loss_roots, seeds);
+        } else if (!route_only_roots.empty()) {
+            // R1-AGE: standalone route-loss backward when no primary loss root exists.
+            // Keeps the inner-tape route proxy independently trainable and measurable.
+            for (auto& rr : route_only_roots) {
+                inner_grad_->reset();
+                Tensor rseed = inner_grad_->alloc_shape({1}, DType::BF16);
+                b->fill(rseed, route_seed);
+                std::vector<Var> rroots = {rr.second};
+                std::vector<Tensor> rseeds = {rseed};
+                rr.first->backward_from_many(rroots, rseeds);
+            }
         }
         if (bank_active && bank_leaf_idx >= 0 && bank_leaf_idx < (int)outer_ag.nodes.size()
             && outer_ag.nodes[bank_leaf_idx].has_grad) {

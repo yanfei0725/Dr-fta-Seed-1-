@@ -430,6 +430,50 @@ void CpuBackend::pair_cfd_loss(Tensor logits, Tensor targets, int P_half, int S,
     }
     ((float*)loss_out.ptr)[0] = (float)loss;
 }
+
+void CpuBackend::pair_cf_sens_loss(Tensor logits, Tensor rt, Tensor targets, Tensor pair_slots,
+                                   int P_half, int S, int V, int Ds, float margin, float delta,
+                                   float gscale_cf, float gscale_sens, Tensor loss_out, Tensor dlogits, Tensor dr) {
+    int B = (int)logits.shape[0] / S;
+    double loss = 0;
+    zero(dlogits);
+    if (gscale_sens > 0.f) zero(dr);
+    for (int p = 0; p < P_half; ++p) {
+        int slot = RII(pair_slots, p);
+        if (slot < 0 || slot >= S) continue;
+        int yA = RII(targets, p * S + slot), yB = RII(targets, (p + B / 2) * S + slot);
+        int64_t oA = ((int64_t)p * S + slot) * V, oB = ((int64_t)(p + B / 2) * S + slot) * V;
+        int64_t rA = ((int64_t)p * S + slot) * Ds, rB = ((int64_t)(p + B / 2) * S + slot) * Ds;
+        float mxA = -1e30f, mxB = -1e30f, r2 = 0.f;
+        for (int v = 0; v < V; ++v) { mxA = std::max(mxA, RD(logits, oA + v)); mxB = std::max(mxB, RD(logits, oB + v)); }
+        for (int d = 0; d < Ds; ++d) { float z = RD(rt, rA + d) - RD(rt, rB + d); r2 += z * z; }
+        float sA = 0.f, sB = 0.f;
+        for (int v = 0; v < V; ++v) { sA += std::exp(RD(logits, oA + v) - mxA); sB += std::exp(RD(logits, oB + v) - mxB); }
+        float lseA = mxA + std::log(sA), lseB = mxB + std::log(sB);
+        float dist = std::sqrt(r2), a_sens = (dist < delta) ? 1.f : 0.f;
+        float d1 = 0.f, d2 = 0.f;
+        if (yA >= 0 && yA < V && yB >= 0 && yB < V) {
+            d1 = (RD(logits, oA + yA) - lseA) - (RD(logits, oB + yA) - lseB);
+            d2 = (RD(logits, oB + yB) - lseB) - (RD(logits, oA + yB) - lseA);
+        }
+        float a1 = (yA >= 0 && yA < V && yB >= 0 && yB < V && d1 < margin) ? 1.f : 0.f;
+        float a2 = (yA >= 0 && yA < V && yB >= 0 && yB < V && d2 < margin) ? 1.f : 0.f;
+        if (gscale_cf > 0.f) loss += (a1 * (margin - d1) + a2 * (margin - d2)) / (float)(2 * P_half);
+        if (gscale_sens > 0.f) loss += a_sens * (delta - dist) / (float)(2 * P_half);
+        for (int v = 0; v < V; ++v) {
+            float ia = (v == yA) ? 1.f : 0.f, ib = (v == yB) ? 1.f : 0.f;
+            float pa = std::exp(RD(logits, oA + v) - lseA), pb = std::exp(RD(logits, oB + v) - lseB);
+            WR(dlogits, oA + v, gscale_cf * (a1 * (pa - ia) + a2 * (ib - pa)));
+            WR(dlogits, oB + v, gscale_cf * (a1 * (ia - pb) + a2 * (pb - ib)));
+        }
+        float sf = (a_sens && dist > 1e-6f) ? (gscale_sens / (float)(2 * P_half) / dist) : 0.f;
+        for (int d = 0; d < Ds; ++d) {
+            float z = RD(rt, rA + d) - RD(rt, rB + d);
+            WR(dr, rA + d, sf * z); WR(dr, rB + d, -sf * z);
+        }
+    }
+    ((float*)loss_out.ptr)[0] = (float)loss;
+}
 void CpuBackend::stable_overflow(Tensor H, Tensor loss_out, Tensor factor_out, float r_max) {
     int B = (int)H.shape[0]; int64_t M = H.numel() / B;
     ((float*)loss_out.ptr)[0] = 0.f;

@@ -121,6 +121,11 @@ void sxpl_launch_scatter_set_nodes(uint16_t* full, const int32_t* idx, const uin
 void sxpl_launch_pair_cfd_loss(const uint16_t* logits, const int32_t* targets, int B, int S, int V,
                                int P_half, int slot, float margin, float gscale,
                                float* loss_out, uint16_t* dlogits, hipStream_t st);
+// R2-CSMPS: per-pair slots + L_cf + L_sens on answer-position SLP readout
+void sxpl_launch_pair_cf_sens_loss(const uint16_t* logits, const uint16_t* rt, const int32_t* targets,
+                                   const int32_t* pair_slots, int B, int S, int V, int Ds, int P_half,
+                                   float margin, float delta, float gscale_cf, float gscale_sens,
+                                   float* loss_out, uint16_t* dlogits, uint16_t* dr, hipStream_t st);
 // E3 conditional stability: overflow-only state norm penalty
 void sxpl_launch_stable_overflow_fwd(const uint16_t* H, float* loss_out, float* factor_out, int B, int64_t M, float r_max, hipStream_t st);
 void sxpl_launch_stable_overflow_bwd(const uint16_t* H, const float* factor, uint16_t* dH, int B, int64_t M, float gscale, hipStream_t st);

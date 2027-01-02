@@ -487,6 +487,21 @@ public:
         });
     }
 
+    // R2-CSMPS C: per-pair answer slots; L_cf on answer logits + L_sens on answer-position SLP readout r_t.
+    Var pair_cf_sens_loss(Var logits_2d, Var rt_2d, Tensor targets, Tensor pair_slots,
+                          int P_half, int S, int V, int Ds, float margin, float delta,
+                          float gscale_cf, float gscale_sens, Tensor loss_f32_out) {
+        int li = logits_2d.idx, ri = rt_2d.idx;
+        Tensor dlog = grad_arena->alloc_shape(logits_2d.t.shape, DType::BF16);
+        Tensor dr = grad_arena->alloc_shape(rt_2d.t.shape, DType::BF16);
+        b->pair_cf_sens_loss(logits_2d.t, rt_2d.t, targets, pair_slots, P_half, S, V, Ds,
+                             margin, delta, gscale_cf, gscale_sens, loss_f32_out, dlog, dr);
+        return push(loss_f32_out.view({1}), [this, li, ri, dlog, dr](TapeNode&) {
+            if (li >= 0) acc(li, dlog);
+            if (ri >= 0) acc(ri, dr);
+        });
+    }
+
     // E3 conditional stability: zero gradient while per-batch-row ||H||_2 <= r_max; quadratically penalizes overflow.
     Var stable_overflow(Var x, Tensor loss_f32_out, float r_max, float grad_scale) {
         int xi = x.idx;

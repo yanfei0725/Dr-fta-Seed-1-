@@ -1039,6 +1039,82 @@ void sxpl_launch_pair_cfd_loss(const uint16_t* logits, const int32_t* targets, i
     k_pair_cfd_loss<<<P_half, TPB, 0, st>>>(logits, targets, B, S, V, P_half, slot, margin, gscale, loss_out, dlogits);
 }
 
+// R2-CSMPS C: per-pair answer slots + L_cf (bidirectional logit margin) + L_sens (SLP readout L2 floor).
+// L_sens applies only to the answer-position prediction projection r_t, never to all hidden states.
+__global__ void k_pair_cf_sens_loss(const uint16_t* __restrict__ logits, const uint16_t* __restrict__ rt,
+                                    const int32_t* __restrict__ targets, const int32_t* __restrict__ pair_slots,
+                                    int B, int S, int V, int Ds, int P_half, float margin, float delta,
+                                    float gscale_cf, float gscale_sens, float* __restrict__ loss_out,
+                                    uint16_t* __restrict__ dlogits, uint16_t* __restrict__ dr) {
+    __shared__ float sM[TPB], sS[TPB], sR[TPB];
+    int p = blockIdx.x;
+    if (p >= P_half) return;
+    int slot = pair_slots[p];
+    if (slot < 0 || slot >= S) return;
+    int tid = threadIdx.x;
+    const uint16_t* LA = logits + (int64_t)p * S * V + (int64_t)slot * V;
+    const uint16_t* LB = logits + (int64_t)(p + B / 2) * S * V + (int64_t)slot * V;
+    uint16_t* dLA = dlogits + (int64_t)p * S * V + (int64_t)slot * V;
+    uint16_t* dLB = dlogits + (int64_t)(p + B / 2) * S * V + (int64_t)slot * V;
+    int yA = targets[p * S + slot], yB = targets[(p + B / 2) * S + slot];
+
+    float mxA = -1e30f, mxB = -1e30f, r2 = 0.f;
+    const uint16_t* RA = rt + (int64_t)p * S * Ds + (int64_t)slot * Ds;
+    const uint16_t* RB = rt + (int64_t)(p + B / 2) * S * Ds + (int64_t)slot * Ds;
+    for (int v = tid; v < V; v += TPB) { mxA = fmaxf(mxA, bf2f(LA[v])); mxB = fmaxf(mxB, bf2f(LB[v])); }
+    for (int d = tid; d < Ds; d += TPB) { float z = bf2f(RA[d]) - bf2f(RB[d]); r2 += z * z; }
+    sM[tid] = mxA; sS[tid] = mxB; sR[tid] = r2;
+    __syncthreads();
+    for (int k = TPB / 2; k > 0; k >>= 1) {
+        if (tid < k) { sM[tid] = fmaxf(sM[tid], sM[tid + k]); sS[tid] = fmaxf(sS[tid], sS[tid + k]); sR[tid] += sR[tid + k]; }
+        __syncthreads();
+    }
+    mxA = sM[0]; mxB = sS[0];
+    float dist = sqrtf(sR[0]);
+    float sumA = 0.f, sumB = 0.f;
+    for (int v = tid; v < V; v += TPB) { sumA += expf(bf2f(LA[v]) - mxA); sumB += expf(bf2f(LB[v]) - mxB); }
+    sM[tid] = sumA; sS[tid] = sumB;
+    __syncthreads();
+    for (int k = TPB / 2; k > 0; k >>= 1) {
+        if (tid < k) { sM[tid] += sM[tid + k]; sS[tid] += sS[tid + k]; }
+        __syncthreads();
+    }
+    float lseA = mxA + logf(sM[0]), lseB = mxB + logf(sS[0]);
+    float a_sens = (dist < delta) ? 1.f : 0.f;
+    float d1 = 0.f, d2 = 0.f;
+    if (yA >= 0 && yA < V && yB >= 0 && yB < V) {
+        d1 = (bf2f(LA[yA]) - lseA) - (bf2f(LB[yA]) - lseB);
+        d2 = (bf2f(LB[yB]) - lseB) - (bf2f(LA[yB]) - lseA);
+    }
+    float a1 = (yA >= 0 && yA < V && yB >= 0 && yB < V && d1 < margin) ? 1.f : 0.f;
+    float a2 = (yA >= 0 && yA < V && yB >= 0 && yB < V && d2 < margin) ? 1.f : 0.f;
+    if (tid == 0) {
+        float lcf = (a1 * (margin - d1) + a2 * (margin - d2)) / (float)(2 * P_half);
+        float lsens = gscale_sens > 0.f ? a_sens * (delta - dist) / (float)(2 * P_half) : 0.f;
+        atomicAdd(loss_out, (gscale_cf > 0.f ? lcf : 0.f) + lsens);
+    }
+    for (int v = tid; v < V; v += TPB) {
+        float pa = expf(bf2f(LA[v]) - lseA), pb = expf(bf2f(LB[v]) - lseB);
+        float ia = (v == yA) ? 1.f : 0.f, ib = (v == yB) ? 1.f : 0.f;
+        dLA[v] = f2bf(gscale_cf * (a1 * (pa - ia) + a2 * (ib - pa)));
+        dLB[v] = f2bf(gscale_cf * (a1 * (ia - pb) + a2 * (pb - ib)));
+    }
+    float sf = (a_sens && dist > 1e-6f) ? (gscale_sens / (float)(2 * P_half) / dist) : 0.f;
+    for (int d = tid; d < Ds; d += TPB) {
+        float z = bf2f(RA[d]) - bf2f(RB[d]);
+        dr[(int64_t)p * S * Ds + (int64_t)slot * Ds + d] = f2bf(sf * z);
+        dr[(int64_t)(p + B / 2) * S * Ds + (int64_t)slot * Ds + d] = f2bf(-sf * z);
+    }
+}
+void sxpl_launch_pair_cf_sens_loss(const uint16_t* logits, const uint16_t* rt, const int32_t* targets,
+                                   const int32_t* pair_slots, int B, int S, int V, int Ds, int P_half,
+                                   float margin, float delta, float gscale_cf, float gscale_sens,
+                                   float* loss_out, uint16_t* dlogits, uint16_t* dr, hipStream_t st) {
+    SXPL_LAUNCH_TICK();
+    k_pair_cf_sens_loss<<<P_half, TPB, 0, st>>>(logits, rt, targets, pair_slots, B, S, V, Ds, P_half,
+                                               margin, delta, gscale_cf, gscale_sens, loss_out, dlogits, dr);
+}
+
 // N8/N9: GPU Top-K sampling. Single CTA, 256 threads.
 // Phase 1: validity check + repetition penalty (over prompt+generated history when enabled) -> scratch_f32[V].
 // Phase 2: iterative block-wide argmax for top_k candidates (ties resolved to lowest id).

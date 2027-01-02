@@ -598,6 +598,16 @@ void HipBackend::pair_cfd_loss(Tensor logits, Tensor targets, int P_half, int S,
     sxpl_launch_pair_cfd_loss(P16C(logits), PIC(targets), B, S, V, P_half, slot, margin, gscale,
                               PF(loss_out), P16(dlogits), st_);
 }
+void HipBackend::pair_cf_sens_loss(Tensor logits, Tensor rt, Tensor targets, Tensor pair_slots,
+                                   int P_half, int S, int V, int Ds, float margin, float delta,
+                                   float gscale_cf, float gscale_sens, Tensor loss_out, Tensor dlogits, Tensor dr) {
+    int B = (int)logits.shape[0] / S;
+    fill(loss_out, 0.0f);
+    zero(dlogits);
+    if (gscale_sens > 0.f) zero(dr);
+    sxpl_launch_pair_cf_sens_loss(P16C(logits), P16C(rt), PIC(targets), PIC(pair_slots), B, S, V, Ds, P_half,
+                                  margin, delta, gscale_cf, gscale_sens, PF(loss_out), P16(dlogits), P16(dr), st_);
+}
 void HipBackend::stable_overflow(Tensor H, Tensor loss_out, Tensor factor_out, float r_max) {
     int B = (int)H.shape[0];
     fill(loss_out, 0.0f);

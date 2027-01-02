@@ -73,6 +73,7 @@ public:
     void anchor_soft_assign(Tensor, Tensor, Tensor, float, Tensor*) override;
     void anchor_soft_assign_bwd(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, float) override;
     void pair_cfd_loss(Tensor, Tensor, int, int, int, float, float, Tensor, Tensor) override;
+    void pair_cf_sens_loss(Tensor, Tensor, Tensor, Tensor, int, int, int, int, float, float, float, float, Tensor, Tensor, Tensor) override;
     void stable_overflow(Tensor, Tensor, Tensor, float) override;
     void stable_overflow_bwd(Tensor, Tensor, Tensor, float) override;
     void ast_dast_soft_agg(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, float, Tensor) override;

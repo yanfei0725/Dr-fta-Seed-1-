@@ -69,6 +69,7 @@ void CudaBackend::sphere_project_bwd(Tensor, Tensor, Tensor, float) { no_cuda();
 void CudaBackend::anchor_soft_assign(Tensor, Tensor, Tensor, float, Tensor*) { no_cuda(); }
 void CudaBackend::anchor_soft_assign_bwd(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, float) { no_cuda(); }
 void CudaBackend::pair_cfd_loss(Tensor, Tensor, int, int, int, float, float, Tensor, Tensor) { no_cuda(); }
+void CudaBackend::pair_cf_sens_loss(Tensor, Tensor, Tensor, Tensor, int, int, int, int, float, float, float, float, Tensor, Tensor, Tensor) { no_cuda(); }
 void CudaBackend::stable_overflow(Tensor, Tensor, Tensor, float) { no_cuda(); }
 void CudaBackend::stable_overflow_bwd(Tensor, Tensor, Tensor, float) { no_cuda(); }
 void CudaBackend::ast_dast_soft_agg(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, float, Tensor) { no_cuda(); }

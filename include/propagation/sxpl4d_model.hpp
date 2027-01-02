@@ -22,6 +22,7 @@ struct LossWeights {
     float stable = 0.1f;
     float route = 0.02f; // E1 DAR differentiable active-routing credit assignment (SXPL_DAR=0 disables)
     float cfd = 0.0f;    // E4 counterfactual dependency margin loss (enabled only on CFD batch)
+    float sens = 0.0f;   // R2-CSMPS: answer-position SLP readout sensitivity floor (only with cfd_slots)
 };
 
 // Stage schedules from doc (LM, AST, cons, recover, stable)
@@ -43,6 +44,7 @@ struct StepInputs {
     int cfd_pairs = 0;                // E4: rows [0,cfd_pairs) paired with [B/2, B/2+cfd_pairs) counterfactual facts
     int cfd_chunk = -1;               // chunk index containing the CFD answer position
     int cfd_slot = -1;                // token slot within that chunk
+    Tensor cfd_slots;                 // R2-CSMPS: per-pair answer slots [cfd_pairs] I32 (overrides cfd_slot when valid)
 };
 
 struct StepOutput {

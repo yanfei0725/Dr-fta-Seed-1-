@@ -166,6 +166,11 @@ public:
     // E4 CFD: counterfactual dependency margin loss on logits [B*S,V], targets [B*S].
     virtual void pair_cfd_loss(Tensor logits, Tensor targets, int P_half, int S, int slot, float margin, float gscale,
                                Tensor loss_f32_out, Tensor dlogits) = 0;
+    // R2-CSMPS: per-pair answer slots; L_cf on answer logits + L_sens on answer-position SLP readout r_t
+    virtual void pair_cf_sens_loss(Tensor logits, Tensor rt, Tensor targets, Tensor pair_slots,
+                                   int P_half, int S, int V, int Ds, float margin, float delta,
+                                   float gscale_cf, float gscale_sens, Tensor loss_f32_out,
+                                   Tensor dlogits, Tensor dr) = 0;
 
     // E3 conditional stability: overflow-only penalty L = mean_b max(0, ||H_b||_2 - r_max)^2.
     virtual void stable_overflow(Tensor H_bf16, Tensor loss_f32_out, Tensor factor_f32_out, float r_max) = 0;
